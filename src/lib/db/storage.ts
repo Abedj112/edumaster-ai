@@ -106,6 +106,11 @@ export async function useSqlClientForTests(client: SqlClient | null): Promise<vo
   state.memory = null;
 }
 
+/** مخزن PostgreSQL لحفظ الملفات الأصلية للمحاضرات (BYTEA)؛ null خارج وضع postgres (يُستعمل القرص هناك). */
+export async function getPgStoreForFiles(): Promise<PgStore | null> {
+  return state.mode === "postgres" ? getPgStore() : null;
+}
+
 /** مخزن PostgreSQL الحالي (null خارج وضع postgres) — لاختبارات RLS والأدوات. */
 export function currentPgStore(): PgStore | null {
   return state.mode === "postgres" ? pgStore : null;

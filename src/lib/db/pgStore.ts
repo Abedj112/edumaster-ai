@@ -280,6 +280,37 @@ export class PgStore {
     this.snapshot = { hashes, state, revision: nextRevision };
   }
 
+  /* ───── الملفات الأصلية للمحاضرات (BYTEA) ───── */
+
+  /** يحفظ (أو يستبدل) الملف الأصلي للمحاضرة بايتات خاماً في Neon. يرمي عند الفشل ليقرر المستدعي. */
+  async putLectureFile(lectureId: string, mime: string, bytes: Uint8Array): Promise<void> {
+    await this.ensureSchema();
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    await this.client.transaction((tx) =>
+      tx.query(
+        "INSERT INTO edumaster_lecture_files (lecture_id, mime, size_bytes, data) VALUES ($1, $2, $3, $4) ON CONFLICT (lecture_id) DO UPDATE SET mime = EXCLUDED.mime, size_bytes = EXCLUDED.size_bytes, data = EXCLUDED.data, created_at = now()",
+        [lectureId, mime, data.length, data],
+      ),
+    );
+  }
+
+  /** الملف الأصلي للمحاضرة أو null إن لم يُحفظ. */
+  async getLectureFile(lectureId: string): Promise<{ mime: string; bytes: Buffer } | null> {
+    await this.ensureSchema();
+    const result = await this.client.transaction(
+      (tx) => tx.query<{ mime: string; data: Uint8Array }>("SELECT mime, data FROM edumaster_lecture_files WHERE lecture_id = $1", [lectureId]),
+      { readOnly: true },
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return { mime: row.mime, bytes: Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength) };
+  }
+
+  async deleteLectureFile(lectureId: string): Promise<void> {
+    await this.ensureSchema();
+    await this.client.transaction((tx) => tx.query("DELETE FROM edumaster_lecture_files WHERE lecture_id = $1", [lectureId]));
+  }
+
   /** يحفظ نسخة أرشيف دائمة (مثلاً سجل الرسائل قبل إعادة التهيئة). */
   async archive(kind: string, data: unknown): Promise<void> {
     await this.ensureSchema();

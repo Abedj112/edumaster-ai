@@ -43,6 +43,8 @@ export interface ConceptCard {
   difficulty: Difficulty;
   cloCodes: string[];
   questionKinds: QuestionKind[];
+  /** هل لهذا المفهوم أسئلة معتمدة ومنشورة؟ إن كانت false يظهر المفهوم «قيد اعتماد الأسئلة» ولا تبدأ عليه جلسة. */
+  questionsReady: boolean;
   mastery: { status: MasteryStatus; score: Percent; kindScores: Partial<Record<QuestionKind, Percent>> } | null;
   openPlanId: ID | null;
   openPlanStatus: RemedialPlanStatus | null;

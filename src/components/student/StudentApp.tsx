@@ -464,9 +464,16 @@ function StudentWorkspace({
               <section aria-label="المفاهيم القابلة للتعلّم">
                 <SectionTitle icon={Lightbulb} title="٢. اختر المفهوم الذي ستعلّمه لمرشد" hint="اضغط على بطاقة المفهوم لتبدأ جلسة قصيرة." />
                 {lecture.concepts.length === 0 ? (
-                  <EmptyState icon={Lightbulb} tone="sky" title="لا توجد مفاهيم جاهزة في هذه المحاضرة" text="تظهر المفاهيم هنا بعد أن يعتمد المدرس أسئلتها. جرّب محاضرة أخرى." />
+                  <EmptyState icon={Lightbulb} tone="sky" title="لا توجد مفاهيم داخل النطاق المعتمد في هذه المحاضرة" text="حدّد المدرس نطاق صفحات هذه المحاضرة، ولم تُستخرج لها مفاهيم ضمنه بعد. جرّب محاضرة أخرى أو عُد لاحقاً." />
                 ) : (
                   <div data-testid="concept-list">
+                    {lecture.concepts.some((concept) => !concept.questionsReady) ? (
+                      <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm leading-7 text-amber-900 ring-1 ring-amber-200" data-testid="pending-questions-note">
+                        {lecture.concepts.every((concept) => !concept.questionsReady)
+                          ? "المحاضرة منشورة لك، لكن أسئلتها ما زالت بانتظار اعتماد المدرس؛ ستُفتح مفاهيمها للتعلّم فور اعتماد الأسئلة."
+                          : "بعض المفاهيم بانتظار اعتماد المدرس لأسئلتها؛ ستُفتح للتعلّم فور اعتمادها."}
+                      </p>
+                    ) : null}
                     <CardGrid>
                       {lecture.concepts.map((concept) => {
                         const status = concept.mastery?.status ?? "unassessed";
@@ -474,18 +481,25 @@ function StudentWorkspace({
                           <li key={concept.id}>
                             <ToneCard
                               size="large"
-                              tone={MASTERY_TONE[status] ?? "sky"}
+                              tone={concept.questionsReady ? (MASTERY_TONE[status] ?? "sky") : "sky"}
                               icon={Lightbulb}
                               title={concept.title}
                               subtitle={concept.chapter || undefined}
                               meta={
-                                <>
-                                  {concept.mastery ? <StatusChip status={concept.mastery.status} score={concept.mastery.score} onDark /> : <span className="chip bg-white text-ink-700">لم يُقَس</span>}
-                                  {concept.activeSessionId ? <span className="chip bg-white text-violet-800">جلسة جارية</span> : null}
-                                  {concept.openPlanId ? <span className="chip bg-white text-amber-900">خطة علاجية</span> : null}
-                                </>
+                                concept.questionsReady ? (
+                                  <>
+                                    {concept.mastery ? <StatusChip status={concept.mastery.status} score={concept.mastery.score} onDark /> : <span className="chip bg-white text-ink-700">لم يُقَس</span>}
+                                    {concept.activeSessionId ? <span className="chip bg-white text-violet-800">جلسة جارية</span> : null}
+                                    {concept.openPlanId ? <span className="chip bg-white text-amber-900">خطة علاجية</span> : null}
+                                  </>
+                                ) : (
+                                  <span className="chip bg-white text-amber-900" data-testid={`pending-${concept.id}`}>
+                                    قيد اعتماد الأسئلة
+                                  </span>
+                                )
                               }
-                              footer={concept.mastery ? <MasteryBar value={concept.mastery.score} height="h-1.5" /> : undefined}
+                              footer={concept.questionsReady && concept.mastery ? <MasteryBar value={concept.mastery.score} height="h-1.5" /> : undefined}
+                              disabled={!concept.questionsReady}
                               onClick={() => setView({ kind: "session", conceptId: concept.id })}
                               testId={`concept-${concept.id}`}
                             />

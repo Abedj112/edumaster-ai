@@ -66,7 +66,7 @@ async function main(): Promise<void> {
   check("لا صفوف لمجموعة livePulses في القاعدة", !counts.rows.some((row) => row.collection === "livePulses"));
   check("عدد صفوف الطلبة والمحاولات مطابق للكائن", counts.rows.find((row) => row.collection === "students")?.n === db1.students.length && counts.rows.find((row) => row.collection === "attempts")?.n === db1.attempts.length);
   const migrations = await client.raw.query<{ version: number }>("SELECT version FROM edumaster_migrations");
-  check("الترحيلات مسجّلة", migrations.rows.length === 2 && migrations.rows.map((row) => row.version).sort().join(",") === "1,2");
+  check("الترحيلات مسجّلة", migrations.rows.length === 3 && migrations.rows.map((row) => row.version).sort().join(",") === "1,2,3");
   const flags = await client.raw.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>("SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname IN ('edumaster_records','edumaster_state','edumaster_archive')");
   check("RLS مفعّل وFORCE على الجداول الثلاثة", flags.rows.length === 3 && flags.rows.every((row) => row.relrowsecurity && row.relforcerowsecurity), flags.rows);
   check("ملف SQL الجاهز للصق يطابق الترحيلات", fs.existsSync(path.join(process.cwd(), "db/postgres/001_init.sql")) && fs.readFileSync(path.join(process.cwd(), "db/postgres/001_init.sql"), "utf8") === fullSqlScript(), "شغّل npm run db:sql");

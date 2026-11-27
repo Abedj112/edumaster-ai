@@ -125,6 +125,7 @@ export function buildOverview(db: EduMasterDatabase, studentId: ID): StudentOver
                 .map((id) => course.clos.find((clo) => clo.id === id)?.code)
                 .filter((code): code is string => typeof code === "string"),
               questionKinds: kinds,
+              questionsReady: kinds.length > 0,
               mastery: record ? { status: record.status, score: record.lastScore, kindScores: record.kindScores } : null,
               openPlanId: plan?.id ?? null,
               openPlanStatus: plan?.status ?? null,
@@ -132,7 +133,7 @@ export function buildOverview(db: EduMasterDatabase, studentId: ID): StudentOver
             };
             return { concept, card };
           })
-          .filter((item) => item.card.questionKinds.length > 0)
+          /* المفهوم داخل النطاق المعتمد يظهر دائماً؛ إن لم تُعتمد أسئلته بعد يُعرض «قيد اعتماد الأسئلة» ولا يمكن بدء جلسة عليه (questionsReady=false). */
           .sort((a, b) => a.concept.page - b.concept.page)
           .map((item) => item.card);
         return {
@@ -144,8 +145,8 @@ export function buildOverview(db: EduMasterDatabase, studentId: ID): StudentOver
           approvedPageRange: lecture.approvedPageRange as NonNullable<typeof lecture.approvedPageRange>,
           concepts,
         };
-      })
-      .filter((lecture) => lecture.concepts.length > 0);
+      });
+    /* كل محاضرة قُفل نطاقها (approvedPageRange) تظهر للطالب مباشرة، حتى لو كانت أسئلتها ما زالت مسودة. */
     courses.push({
       id: course.id,
       code: section.courseCode?.trim() || course.code,
@@ -157,7 +158,8 @@ export function buildOverview(db: EduMasterDatabase, studentId: ID): StudentOver
     });
   }
 
-  const allCards = courses.flatMap((course) => course.lectures.flatMap((lecture) => lecture.concepts));
+  /* الإحصاءات تعدّ المفاهيم القابلة للقياس فقط (أسئلتها معتمدة ومنشورة)، فلا تُضخَّم بمفاهيم لم تُجهَّز بعد. */
+  const allCards = courses.flatMap((course) => course.lectures.flatMap((lecture) => lecture.concepts)).filter((card) => card.questionsReady);
   const counts: Record<MasteryStatus, number> = { mastered: 0, partial: 0, gap: 0, unassessed: 0 };
   for (const card of allCards) counts[card.mastery?.status ?? "unassessed"] += 1;
   const measured = allCards.filter((card) => card.mastery !== null);

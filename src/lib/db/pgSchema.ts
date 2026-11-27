@@ -206,9 +206,39 @@ END
 $f$;
 `;
 
+/**
+ * الترحيل 3: الملفات الأصلية للمحاضرات (PDF/PPTX/DOCX/TXT/MD) كبيانات ثنائية BYTEA في Neon، لأن قرص Vercel للقراءة فقط.
+ * جدول مستقل (لا يدخل في edumaster_records) كي لا تُحمَّل البايتات مع قراءة القاعدة كاملة؛ تُقرأ عند الطلب فقط عبر
+ * GET /api/lectures/:id/file بعد التحقق من الصلاحية. RLS مفعّل وFORCE: دور الخادم وحده، وأدوار القراءة المقيّدة لا ترى شيئاً.
+ */
+const MIGRATION_3 = `
+CREATE TABLE IF NOT EXISTS edumaster_lecture_files (
+  lecture_id text PRIMARY KEY,
+  mime       text        NOT NULL,
+  size_bytes integer     NOT NULL,
+  data       bytea       NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE edumaster_lecture_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE edumaster_lecture_files FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON edumaster_lecture_files FROM PUBLIC;
+DO $files$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'edumaster_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON edumaster_lecture_files TO edumaster_app;
+    EXECUTE 'DROP POLICY IF EXISTS app_all ON edumaster_lecture_files';
+    EXECUTE 'CREATE POLICY app_all ON edumaster_lecture_files FOR ALL TO edumaster_app USING (true) WITH CHECK (true)';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON edumaster_lecture_files FROM anon; END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON edumaster_lecture_files FROM authenticated; END IF;
+END
+$files$;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "init", sql: MIGRATION_1 },
   { version: 2, name: "indexes_confidential", sql: MIGRATION_2 },
+  { version: 3, name: "lecture_files", sql: MIGRATION_3 },
 ];
 
 export const MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS edumaster_migrations (version int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());`;

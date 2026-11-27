@@ -162,3 +162,29 @@ END
 $f$;
 
 INSERT INTO edumaster_migrations (version, name) VALUES (2, 'indexes_confidential') ON CONFLICT DO NOTHING;
+
+-- ترحيل 3: lecture_files
+
+CREATE TABLE IF NOT EXISTS edumaster_lecture_files (
+  lecture_id text PRIMARY KEY,
+  mime       text        NOT NULL,
+  size_bytes integer     NOT NULL,
+  data       bytea       NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE edumaster_lecture_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE edumaster_lecture_files FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON edumaster_lecture_files FROM PUBLIC;
+DO $files$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'edumaster_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON edumaster_lecture_files TO edumaster_app;
+    EXECUTE 'DROP POLICY IF EXISTS app_all ON edumaster_lecture_files';
+    EXECUTE 'CREATE POLICY app_all ON edumaster_lecture_files FOR ALL TO edumaster_app USING (true) WITH CHECK (true)';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON edumaster_lecture_files FROM anon; END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON edumaster_lecture_files FROM authenticated; END IF;
+END
+$files$;
+
+INSERT INTO edumaster_migrations (version, name) VALUES (3, 'lecture_files') ON CONFLICT DO NOTHING;

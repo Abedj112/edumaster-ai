@@ -99,7 +99,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const snapshot = await getDatabase();
     const plan = planIngest(snapshot, courseId, info, doc.detectedTitle);
     /* الأصل يُحفظ أولاً ليظهر في العارض؛ يُحذف إن فشل حفظ المحاضرة. */
-    const storedOriginal = await saveLectureFile(plan.lectureId, bytes);
+    const storedOriginal = await saveLectureFile(plan.lectureId, bytes, doc.format);
     info.storedOriginal = storedOriginal;
     lectureIdForCleanup = storedOriginal ? plan.lectureId : null;
 

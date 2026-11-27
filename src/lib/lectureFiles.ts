@@ -1,14 +1,16 @@
 /**
  * حفظ الملف الأصلي للمحاضرة (PDF/PPTX/DOCX/TXT/MD) ليعرضه «العارض» داخل المنصة.
- * الملفات تُحفظ في `<dataDir>/lecture-files/<lectureId>.bin` خارج الجذر العام، ولا تُخدَم إلا عبر
- * `/api/lectures/:id/file` بعد التحقق من الصلاحية (مدرس المساق، ضمان الجودة، أو طالب في مجموعة المساق والمحاضرة معتمدة).
- * في وضع التخزين بالذاكرة لا يُحفظ شيء (العارض يعرض النص المفهرس بدل الأصل).
+ *  - وضع PostgreSQL (Neon على Vercel): بايتات خاماً في جدول `edumaster_lecture_files` (BYTEA)، لأن قرص Vercel للقراءة فقط.
+ *  - وضع الملف المحلي: `<dataDir>/lecture-files/<lectureId>.bin` خارج الجذر العام.
+ * في الحالتين لا يُخدَم الملف إلا عبر `GET /api/lectures/:id/file` بعد التحقق من الصلاحية (مدرس المساق، ضمان الجودة، أو طالب
+ * في مجموعة المساق والمحاضرة معتمدة). في وضع الذاكرة لا يُحفظ شيء (العارض يعرض النص المفهرس بدل الأصل).
+ * النص المستخرج يبقى في القاعدة لعمل الذكاء الاصطناعي بصرف النظر عن حفظ الأصل.
  */
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
-import { getDataDir } from "@/lib/db/storage";
+import { getDataDir, getPgStoreForFiles } from "@/lib/db/storage";
 import type { DocumentFormat } from "@/types/edumaster";
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -26,8 +28,19 @@ function fileFor(lectureId: string): string | null {
   return path.join(getDataDir(), "lecture-files", `${lectureId}.bin`);
 }
 
-/** يحفظ الأصل؛ يعيد false إن تعذّر (لا يوقف الرفع). */
-export async function saveLectureFile(lectureId: string, bytes: Uint8Array): Promise<boolean> {
+/** يحفظ الأصل؛ يعيد false إن تعذّر (لا يوقف الرفع، والمستدعي يحذّر المدرس). */
+export async function saveLectureFile(lectureId: string, bytes: Uint8Array, format: DocumentFormat): Promise<boolean> {
+  if (!SAFE_ID.test(lectureId)) return false;
+  try {
+    const pg = await getPgStoreForFiles();
+    if (pg) {
+      await pg.putLectureFile(lectureId, FILE_MIME[format], bytes);
+      return true;
+    }
+  } catch (error) {
+    console.error("[EduMaster] تعذّر حفظ الملف الأصلي في قاعدة البيانات:", error instanceof Error ? error.message : String(error));
+    return false;
+  }
   const file = fileFor(lectureId);
   if (!file) return false;
   try {
@@ -40,6 +53,17 @@ export async function saveLectureFile(lectureId: string, bytes: Uint8Array): Pro
 }
 
 export async function readLectureFile(lectureId: string): Promise<Buffer | null> {
+  if (!SAFE_ID.test(lectureId)) return null;
+  try {
+    const pg = await getPgStoreForFiles();
+    if (pg) {
+      const stored = await pg.getLectureFile(lectureId);
+      if (stored) return stored.bytes;
+    }
+  } catch (error) {
+    console.error("[EduMaster] تعذّرت قراءة الملف الأصلي من قاعدة البيانات:", error instanceof Error ? error.message : String(error));
+    return null;
+  }
   const file = fileFor(lectureId);
   if (!file) return null;
   try {
@@ -50,6 +74,13 @@ export async function readLectureFile(lectureId: string): Promise<Buffer | null>
 }
 
 export async function deleteLectureFile(lectureId: string): Promise<void> {
+  if (!SAFE_ID.test(lectureId)) return;
+  try {
+    const pg = await getPgStoreForFiles();
+    if (pg) await pg.deleteLectureFile(lectureId);
+  } catch (error) {
+    console.error("[EduMaster] تعذّر حذف الملف الأصلي من قاعدة البيانات:", error instanceof Error ? error.message : String(error));
+  }
   const file = fileFor(lectureId);
   if (file) await fs.rm(file, { force: true }).catch(() => undefined);
 }
