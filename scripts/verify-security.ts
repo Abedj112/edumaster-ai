@@ -176,7 +176,7 @@ async function main(): Promise<void> {
     qa: await demoCookie("usr-demo-muna"),
   };
   const INSTRUCTOR_ONLY = ["ai/generate", "anon-questions/[id]", "attendance", "attendance/session", "teacher/plans", "groups/[id]", "integrations/classroom", "integrations/classroom/callback", "lectures/[id]/scope", "lectures/upload", "live-quiz/[id]", "messages", "polls/[id]"];
-  const STUDENT_ONLY = ["attendance/scan", "groups/[id]/membership", "groups/join", "live-quiz/[id]/answer", "live-quiz/[id]/violation", "messages/direct", "messages/reply", "notifications", "polls/[id]/vote", "student/verification"];
+  const STUDENT_ONLY = ["attendance/scan", "groups/[id]/membership", "groups/join", "live-quiz/[id]/answer", "live-quiz/[id]/violation", "messages/direct", "messages/reply", "notifications/[id]", "polls/[id]/vote", "student/verification"];
   const wrong: string[] = [];
   async function roleProbe(rels: string[], cookie: string, label: string): Promise<void> {
     for (const rel of rels) {
@@ -198,6 +198,11 @@ async function main(): Promise<void> {
   await roleProbe(INSTRUCTOR_ONLY, cookies.qa, "qa→");
   await roleProbe(STUDENT_ONLY, cookies.instructor, "instructor→");
   await roleProbe(STUDENT_ONLY, cookies.qa, "qa→");
+  /* الإشعارات: الطالب يقرأ ويحذف إشعاراته، والمدرس يقرأ وارده ويعلّمه مقروءاً فقط (حذف ⇒ 403)، وضمان الجودة لا يصل إطلاقاً. */
+  await roleProbe(["notifications"], cookies.qa, "qa→");
+  const notesRoute = await import("../src/app/api/notifications/route");
+  const teacherDelete = await invoke(notesRoute.DELETE, "DELETE", "/api/notifications", { cookie: cookies.instructor, body: undefined });
+  if (teacherDelete.status !== 403) wrong.push(`instructor→ DELETE notifications → ${teacherDelete.status}`);
   check("الطالب/ضمان الجودة لا يصلان لمسارات المدرس، والمدرس/ضمان الجودة لا يصلان لمسارات الطالب", wrong.length === 0, wrong);
   const qaWrite = await invoke((await import("../src/app/api/questions/route")).POST, "POST", "/api/questions", { cookie: cookies.qa, body: {} });
   check("ضمان الجودة لا ينشئ أسئلة (قراءة فقط) ⇒ 403", qaWrite.status === 403, qaWrite.status);

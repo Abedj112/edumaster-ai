@@ -449,7 +449,7 @@ async function main(): Promise<void> {
   check("استيراد قاعدة بسجل فارغ لا يمسح الرسائل والأسئلة والإشعارات", replaced.messages.length === beforeCounts.m && replaced.anonQuestions.length === beforeCounts.a && replaced.notifications.length === beforeCounts.n);
   /* لا مسارات حذف في API الرسائل */
   const msgRoutes = messagesRoute as Record<string, unknown>;
-  check("لا توجد دالة DELETE في مسارات الرسائل والإشعارات والأسئلة", msgRoutes.DELETE === undefined && (replyRoute as Record<string, unknown>).DELETE === undefined && (notificationsRoute as Record<string, unknown>).DELETE === undefined && (anonItemRoute as Record<string, unknown>).DELETE === undefined && (directRoute as Record<string, unknown>).DELETE === undefined);
+  check("لا توجد دالة DELETE في مسارات الرسائل والرد والرسائل المبادَرة والأسئلة المجهولة (الإشعارات وحدها لها حذف مصرَّح للطالب بإشعاراته فقط، ويُفحَص في verify:notifications)", msgRoutes.DELETE === undefined && (replyRoute as Record<string, unknown>).DELETE === undefined && (anonItemRoute as Record<string, unknown>).DELETE === undefined && (directRoute as Record<string, unknown>).DELETE === undefined && typeof (notificationsRoute as Record<string, unknown>).DELETE === "function");
   const srcFiles = ["src/lib/messages.ts", "src/lib/anonQuestions.ts"].map((f) => fs.readFileSync(path.join(process.cwd(), f), "utf8")).join("\n");
   check("لا دالة حذف/تقليم في منطق الرسائل والأسئلة", !/clearHandled|trimLog|trimNotifications|trimSection|deleteMessage|removeMessage/.test(srcFiles));
   const logo = fs.readFileSync(path.join(process.cwd(), "public/hebron-university-logo.png"));

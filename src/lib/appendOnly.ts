@@ -12,14 +12,15 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function check(label: string, before: readonly Row[], after: readonly Row[], mutable: readonly string[], problems: string[]): void {
-  if (after.length < before.length) problems.push(`${label}: انخفض عدد السجلات من ${before.length} إلى ${after.length}`);
+function check(label: string, before: readonly Row[], after: readonly Row[], mutable: readonly string[], problems: string[], removable: ReadonlySet<string> = new Set()): void {
+  const removed = before.filter((row) => removable.has(row.id as string)).length;
+  if (after.length < before.length - removed) problems.push(`${label}: انخفض عدد السجلات من ${before.length} إلى ${after.length}`);
   const next = new Map(after.map((row) => [row.id as string, row] as const));
   for (const row of before) {
     const id = row.id as string;
     const now = next.get(id);
     if (!now) {
-      problems.push(`${label}: سجل محذوف ${id}`);
+      if (!removable.has(id)) problems.push(`${label}: سجل محذوف ${id}`);
       continue;
     }
     for (const key of new Set([...Object.keys(row), ...Object.keys(now)])) {
@@ -55,12 +56,16 @@ function checkConfidential(before: readonly Row[], after: readonly Row[], proble
   }
 }
 
-/** يعيد قائمة المخالفات (فارغة = سليم). */
-export function appendOnlyViolations(before: EduMasterDatabase, after: EduMasterDatabase): string[] {
+/**
+ * يعيد قائمة المخالفات (فارغة = سليم).
+ * `removableNotificationIds`: المعرّفات المصرَّح بحذفها صراحةً (حذف الطالب لإشعاراته هو عبر مسار موثَّق يؤرشفها قبل الحذف)؛
+ * أي حذف خارج هذه القائمة يبقى مخالفة، وكذلك أي تعديل لمحتوى إشعار باقٍ.
+ */
+export function appendOnlyViolations(before: EduMasterDatabase, after: EduMasterDatabase, removableNotificationIds: ReadonlySet<string> = new Set()): string[] {
   const problems: string[] = [];
   check("messages", before.messages as unknown as Row[], after.messages as unknown as Row[], ["readByTeacherAt"], problems);
   check("anonQuestions", before.anonQuestions as unknown as Row[], after.anonQuestions as unknown as Row[], ["status", "handledAt"], problems);
-  check("notifications", before.notifications as unknown as Row[], after.notifications as unknown as Row[], ["readAt"], problems);
+  check("notifications", before.notifications as unknown as Row[], after.notifications as unknown as Row[], ["readAt"], problems, removableNotificationIds);
   checkConfidential(before.confidentialMessages as unknown as Row[], after.confidentialMessages as unknown as Row[], problems);
   const was = new Map(before.notifications.map((note) => [note.id, note.readAt] as const));
   for (const note of after.notifications) if (was.get(note.id) && note.readAt === null) problems.push(`notifications: إلغاء قراءة ${note.id}`);

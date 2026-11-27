@@ -39,6 +39,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import AiSettingsModal from "@/components/AiSettingsModal";
+import FloatingWidgets from "@/components/FloatingWidgets";
 import Avatar from "@/components/Avatar";
 import HebronLogo from "@/components/HebronLogo";
 import ProfileDialog from "@/components/ProfileDialog";
@@ -410,6 +411,7 @@ function ShellInner({ children }: { children: ReactNode }) {
       <AiSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       {isTeacherRole(user.role) || user.role === "student" ? <RealtimeNotifier /> : null}
+      <FloatingWidgets suppressed={mobileOpen} />
     </>
   );
 

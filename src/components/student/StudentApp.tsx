@@ -15,7 +15,6 @@ import { MasteryBar, StatusChip } from "@/components/student/parts";
 import { useStudentPolls } from "@/components/student/PollsStudent";
 import { useStudentQuizzes } from "@/components/student/useStudentQuizzes";
 import OnlineLectureStudent from "@/components/student/OnlineLectureStudent";
-import StudentAlerts from "@/components/student/StudentAlerts";
 import { Button, Spinner } from "@/components/ui";
 import { GAP_TYPE_INFO, REMEDIAL_STATUS_LABELS } from "@/lib/labels";
 import ConfidentialAsk from "@/components/student/ConfidentialAsk";
@@ -260,8 +259,6 @@ function StudentWorkspace({
       </div>
 
       {tab === "home" && !groupId ? <GroupsBar initialCode={initialCode} notice={notice} onJoined={() => void loadOverview(false)} /> : null}
-
-      {tab !== "messages" ? <StudentAlerts studentId={studentId} onOpen={(target) => openTarget(target)} /> : null}
 
       {liveQuiz && tab !== "quiz" ? (
         <button

@@ -309,7 +309,7 @@ async function main(): Promise<void> {
   const layanNotes = await call(notificationsRoute.GET, "GET", "/api/notifications", { cookie: layan });
   check("طالب آخر لا يرى تنبيه أحمد", layanNotes.status === 200 && !layanNotes.text.includes("المفاتيح"));
   const notesInstr = await call(notificationsRoute.GET, "GET", "/api/notifications", { cookie: sami });
-  check("المدرس لا يصل لواجهة تنبيهات الطلبة ⇒ 403", notesInstr.status === 403);
+  check("المدرس لا يرى تنبيهات الطلبة: وارده هو فقط (للقراءة، بلا حذف) ولا نص تنبيهاتهم", notesInstr.status === 200 && notesInstr.json.role === "instructor" && !notesInstr.text.includes("المفاتيح") && notesInstr.json.notifications.every((item: { deletable: boolean }) => item.deletable === false));
   const noteId = ahmadNotes.json.notifications[0].id as string;
   const markOther = await call(notificationsRoute.POST, "POST", "/api/notifications", { cookie: layan, body: { id: noteId } });
   const stillUnread = await call(notificationsRoute.GET, "GET", "/api/notifications", { cookie: ahmad });

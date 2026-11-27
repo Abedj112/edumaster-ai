@@ -10,7 +10,7 @@ import type { EduMasterDatabase } from "@/types/edumaster";
 import { buildQualityAssurance } from "@/lib/analytics";
 import { errorMessage, fail } from "@/lib/http";
 import { validateDatabase } from "@/lib/integrity";
-import { updateDatabase } from "@/lib/db/storage";
+import { updateDatabase, type UpdateOptions } from "@/lib/db/storage";
 
 export class ApiError extends Error {
   constructor(
@@ -24,20 +24,21 @@ export class ApiError extends Error {
 
 export async function guardedUpdate<T>(
   mutator: (draft: EduMasterDatabase) => T,
-  options: { recomputeQa?: boolean } = {},
+  options: { recomputeQa?: boolean } & UpdateOptions = {},
 ): Promise<{ value: T; revision: number }> {
   let value: T | undefined;
+  const { recomputeQa, removableNotificationIds } = options;
   const saved = await updateDatabase((draft) => {
     const baseline = validateDatabase(draft).errors;
     value = mutator(draft);
-    if (options.recomputeQa !== false) draft.qa = buildQualityAssurance(draft, new Date());
+    if (recomputeQa !== false) draft.qa = buildQualityAssurance(draft, new Date());
     const report = validateDatabase(draft);
     if (report.errors > baseline) {
       throw new ApiError("التعديل يكسر سلامة البيانات فلم يُحفظ", 422, {
         errors: report.issues.filter((issue) => issue.severity === "error").slice(0, 15),
       });
     }
-  });
+  }, { removableNotificationIds });
   return { value: value as T, revision: saved.meta.revision };
 }
 

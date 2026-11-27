@@ -28,6 +28,7 @@ import {
   COLLECTION_NAMES,
   type CollectionCount,
   type EduMasterDatabase,
+  type StudentNotification,
   type SystemStatus,
 } from "@/types/edumaster";
 
@@ -397,8 +398,17 @@ export function getDatabase(): Promise<EduMasterDatabase> {
  * تعديل القاعدة: تُمرَّر نسخة عميقة إلى `mutator` ويُرجع الجديدة أو يعدّل في مكانها.
  * إذا رمى `mutator` استثناءً لا يُكتب شيء.
  */
+export interface UpdateOptions {
+  /**
+   * معرّفات الإشعارات المصرَّح بحذفها في هذا التعديل (يملؤها `mutator` نفسه): حذف الطالب لإشعاراته.
+   * تُؤرشَف نسخة منها في سجل الأرشيف قبل الحذف، ويُسمح لها وحدها بتجاوز حارس «الإلحاق فقط».
+   */
+  removableNotificationIds?: Set<string>;
+}
+
 export function updateDatabase(
   mutator: (draft: EduMasterDatabase) => EduMasterDatabase | void,
+  options: UpdateOptions = {},
 ): Promise<EduMasterDatabase> {
   return exclusive(async () => {
     for (let attempt = 0; ; attempt += 1) {
@@ -412,12 +422,15 @@ export function updateDatabase(
         revision: current.meta.revision + 1,
         updatedAt: new Date().toISOString(),
       };
-      const violations = appendOnlyViolations(current, result);
+      const removable = options.removableNotificationIds ?? new Set<string>();
+      const violations = appendOnlyViolations(current, result, removable);
       if (violations.length > 0) {
         throw new Error(`سجل الرسائل والأسئلة والإشعارات غير قابل للحذف أو التعديل: ${violations.slice(0, 3).join(" · ")}`);
       }
+      const purged = current.notifications.filter((note) => removable.has(note.id));
       try {
-        await persist(result, current);
+        if (purged.length > 0) await archiveRemovedNotifications(purged);
+        await persist(result, current, purged.length > 0 ? { allowPurge: true } : {});
       } catch (error) {
         /* نسخة أخرى كتبت قبلنا (PostgreSQL متعدد النسخ): أعد قراءة الأحدث ثم أعد تنفيذ التعديل عليها. */
         if (error instanceof PgConflictError && attempt < 6) {
@@ -480,6 +493,20 @@ export function replaceDatabase(input: unknown): Promise<EduMasterDatabase> {
     await persist(replacement, current);
     return replacement;
   });
+}
+
+/** نسخة أرشيفية من الإشعارات التي حذفها أصحابها (قبل حذفها فعلياً): ملف في `message-archive/` أو سجل في edumaster_archive. */
+async function archiveRemovedNotifications(notes: StudentNotification[]): Promise<void> {
+  const payload = { archivedAt: new Date().toISOString(), reason: "student-deleted-notifications", notifications: notes };
+  if (state.mode === "postgres") {
+    await (await getPgStore()).archive("notification-delete", payload);
+    return;
+  }
+  if (state.mode !== "file") return;
+  const dir = path.join(getDataDir(), "message-archive");
+  await fs.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await fs.writeFile(path.join(dir, `deleted-notifications-${stamp}-${notes[0]?.id ?? "x"}.json`), JSON.stringify(payload, null, 2), { encoding: "utf8", flag: "wx" });
 }
 
 /** يكتب نسخة دائمة من الرسائل والأسئلة والإشعارات في `message-archive/` قبل أي إعادة تهيئة شاملة. */
