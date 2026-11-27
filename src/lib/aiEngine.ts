@@ -334,6 +334,12 @@ export interface ModelRequest {
   tier?: AiTier;
   /** مخطط المخرجات المنظَّمة (Gemini: responseSchema؛ غيره: يُضمَّن في الطلب). */
   schema?: JsonSchema;
+  /** ملف مُضمَّن في الطلب (Gemini فقط): يُرسَل كـ inlineData مثل PDF بـ mimeType: "application/pdf". */
+  inlineData?: { mimeType: string; base64: string };
+  /** مخرجات نصية حرة بدل JSON (Gemini فقط). */
+  plainText?: boolean;
+  /** يستلم استجابة المزوّد الخام (لقراءة finishReason مثلاً). */
+  onPayload?: (payload: unknown) => void;
 }
 
 export interface ModelCallResult {
@@ -363,7 +369,7 @@ interface OpenAiResponse {
   choices?: Array<{ message?: { content?: string | null } }>;
 }
 interface GeminiResponse {
-  candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>;
 }
 
 async function postJson(
@@ -420,15 +426,24 @@ async function callGeminiModel(config: AiConfig, request: ModelRequest, model: s
   const headers = { "content-type": "application/json", "x-goog-api-key": config.apiKey };
   const body = {
     systemInstruction: { parts: [{ text: request.system }] },
-    contents: [{ role: "user", parts: [{ text: request.user }] }],
+    contents: [
+      {
+        role: "user",
+        parts: [
+          ...(request.inlineData ? [{ inlineData: { mimeType: request.inlineData.mimeType, data: request.inlineData.base64 } }] : []),
+          { text: request.user },
+        ],
+      },
+    ],
     generationConfig: {
       temperature: request.temperature ?? 0.2,
       maxOutputTokens: request.maxTokens ?? 4096,
-      responseMimeType: "application/json",
+      ...(request.plainText ? {} : { responseMimeType: "application/json" }),
       ...(withSchema && request.schema ? { responseSchema: toGeminiSchema(request.schema) } : {}),
     },
   };
   const payload = await postJson(config, url, headers, body, request.timeoutMs ?? 60_000);
+  request.onPayload?.(payload);
   const text = extractText("gemini", payload);
   if (!text) throw new AiError("استجابة المزوّد فارغة");
   return text;
@@ -548,6 +563,82 @@ function extractText(provider: AiProvider, payload: unknown): string {
     .map((part) => part.text ?? "")
     .join("")
     .trim();
+}
+
+/* ═══════════ استخراج نص PDF عبر Gemini (احتياط لبيئات serverless وللملفات الممسوحة ضوئياً) ═══════════ */
+
+export interface GeminiPdfResult {
+  pages: Array<{ page: number; text: string }>;
+  model: string;
+  /** هل بُتر الخرج لبلوغ حدّ الرموز؟ (قد ينقص نهاية المستند.) */
+  truncated: boolean;
+}
+
+const PDF_PAGE_MARK = /^\s*={3,}\s*(?:صفحة|page)\s*([0-9٠-٩]+)\s*={3,}\s*$/i;
+
+function toWesternDigits(value: string): number {
+  return Number(value.replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))));
+}
+
+/** يقسّم خرج النموذج حسب علامات «=== صفحة N ===» (وإلا صفحة واحدة). */
+export function splitPdfTranscript(text: string): Array<{ page: number; text: string }> {
+  const pages: Array<{ page: number; text: string }> = [];
+  let current: string[] = [];
+  let number = 0;
+  const flush = (): void => {
+    const body = current.join("\n").trim();
+    if (number > 0 && body !== "") pages.push({ page: pages.length + 1, text: body });
+    current = [];
+  };
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const match = PDF_PAGE_MARK.exec(line);
+    if (match) {
+      flush();
+      number = toWesternDigits(match[1] ?? "0") || number + 1;
+    } else {
+      if (number === 0 && line.trim() !== "") number = 1;
+      current.push(line);
+    }
+  }
+  flush();
+  return pages;
+}
+
+/**
+ * يرسل ملف PDF إلى Gemini كـ inlineData (mimeType: application/pdf) ويطلب نص كل صفحة بترتيبها (يشمل OCR للصفحات الممسوحة).
+ * يعيد null إن لم يتوفر مفتاح Gemini. الحد العملي: ملف حتى ~20MB وخرج حتى حدّ رموز النموذج (يُعلَم عند البتر).
+ */
+export async function extractPdfTextWithGemini(
+  bytes: Uint8Array,
+  override?: AiOverride | null,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<GeminiPdfResult | null> {
+  const credentials = resolveGeminiCredentials(override, env);
+  if (!credentials) return null;
+  const config: AiConfig = {
+    provider: "gemini",
+    apiKey: credentials.apiKey,
+    model: envModel("gemini", env),
+    fastModel: envFastModel("gemini", env),
+    baseUrl: credentials.baseUrl,
+  };
+  let finishReason = "";
+  const result = await callGemini(config, {
+    system:
+      "أنت أداة استخراج نص دقيقة. تقرأ ملف PDF المرفق (بما فيه الصفحات الممسوحة ضوئياً عبر OCR) وتعيد نصه الحرفي كما هو دون تلخيص أو ترجمة أو تعليق. العربية تبقى عربية بترتيبها الصحيح من اليمين إلى اليسار.",
+    user:
+      "استخرج نص كل صفحة بالترتيب. ابدأ كل صفحة بسطر مستقل بالصيغة تماماً: === صفحة N === (N رقم الصفحة في الملف)، ثم نص الصفحة. العناوين الرئيسة اكتبها بصيغة Markdown (# أو ##). تجاهل أرقام الصفحات والترويسات والتذييلات المتكررة. لا تضف أي شرح خارج النص المستخرج.",
+    inlineData: { mimeType: "application/pdf", base64: Buffer.from(bytes).toString("base64") },
+    plainText: true,
+    tier: "fast",
+    temperature: 0,
+    maxTokens: 60_000,
+    timeoutMs: 150_000,
+    onPayload: (payload) => {
+      finishReason = String((payload as GeminiResponse).candidates?.[0]?.finishReason ?? "");
+    },
+  });
+  return { pages: splitPdfTranscript(result.text), model: result.model, truncated: finishReason === "MAX_TOKENS" };
 }
 
 /** يستخرج كائن/مصفوفة JSON من نص النموذج (يتسامح مع أسوار ``` ونص محيط). */

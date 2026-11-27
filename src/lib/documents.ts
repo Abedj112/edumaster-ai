@@ -13,9 +13,11 @@
 
 import JSZip from "jszip";
 
+import { MAX_UPLOAD_BYTES, oversizeMessage } from "@/lib/uploadLimits";
 import type { DocumentFormat } from "@/types/edumaster";
 
-export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+/** حدّ حجم الملف (4MB على Vercel، 15MB خلاف ذلك، أو EDUMASTER_MAX_UPLOAD_MB). */
+export { MAX_UPLOAD_BYTES };
 export const MAX_PAGES = 400;
 const TARGET_PAGE_CHARS = 1800;
 const MAX_PAGE_CHARS = 2800;
@@ -34,10 +36,25 @@ export interface ExtractedDocument {
   detectedTitle: string | null;
 }
 
+/** نتيجة استخراج PDF عبر مزوّد خارجي (Gemini) عند فشل المحرك المحلي أو كون الملف ممسوحاً ضوئياً. */
+export interface PdfFallbackResult {
+  pages: Array<{ page: number; text: string }>;
+  model: string;
+  truncated: boolean;
+}
+export type PdfFallback = (bytes: Uint8Array) => Promise<PdfFallbackResult | null>;
+
+export interface ExtractOptions {
+  pdfFallback?: PdfFallback;
+}
+
+export type DocumentErrorCode = "password" | "corrupt" | "pages" | "scanned" | "engine" | "size" | "format" | "empty";
+
 export class DocumentError extends Error {
   constructor(
     message: string,
     readonly status: number = 422,
+    readonly code?: DocumentErrorCode,
   ) {
     super(message);
   }
@@ -50,7 +67,7 @@ export function detectFormat(fileName: string, mime: string | undefined, bytes: 
   const isPdfMagic =
     bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
   if (isPdfMagic || lower.endsWith(".pdf") || mime === "application/pdf") {
-    if (!isPdfMagic) throw new DocumentError("الملف يدّعي أنه PDF لكن محتواه ليس PDF صالحاً", 415);
+    if (!isPdfMagic) throw new DocumentError("الملف يدّعي أنه PDF لكن محتواه ليس PDF صالحاً (قد يكون تالفاً أو بامتداد خاطئ).", 415, "format");
     return "pdf";
   }
   const isZipMagic = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
@@ -208,22 +225,35 @@ function median(values: number[]): number {
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
-async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
+const CORRUPT_PDF = /invalid pdf|no pdf header|bad xref|missing pdf|unexpected end|format error/i;
+
+function classifyPdfOpenError(error: unknown): DocumentError {
+  const name = error instanceof Error ? error.name : "";
+  const reason = error instanceof Error ? error.message : String(error);
+  if (name === "PasswordException" || /password/i.test(reason)) {
+    return new DocumentError("الملف محمي بكلمة مرور. أزل الحماية منه ثم ارفعه من جديد.", 422, "password");
+  }
+  if (name === "InvalidPDFException" || name === "MissingPDFException" || CORRUPT_PDF.test(reason)) {
+    return new DocumentError("ملف PDF تالف أو غير صالح للقراءة. أعد حفظه أو تصديره بصيغة PDF من البرنامج الأصلي ثم ارفعه من جديد.", 422, "corrupt");
+  }
+  console.error("[EduMaster] فشل محرك قراءة PDF المحلي:", reason);
+  return new DocumentError("تعذّر تشغيل محرك قراءة PDF على الخادم.", 500, "engine");
+}
+
+async function extractPdfLocal(bytes: Uint8Array): Promise<ExtractedDocument> {
   const warnings: string[] = [];
-  const { getDocumentProxy } = await import("unpdf");
 
   let pdf;
   try {
+    const { getDocumentProxy } = await import("unpdf");
     pdf = await getDocumentProxy(new Uint8Array(bytes));
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    if (/password/i.test(reason)) throw new DocumentError("الملف محمي بكلمة مرور", 422);
-    throw new DocumentError("تعذّرت قراءة ملف PDF (قد يكون تالفاً)", 422);
+    throw classifyPdfOpenError(error);
   }
 
   const totalPages = pdf.numPages;
   if (totalPages > MAX_PAGES) {
-    throw new DocumentError(`عدد الصفحات ${totalPages} يتجاوز الحد الأقصى ${MAX_PAGES}`, 413);
+    throw new DocumentError(`عدد الصفحات ${totalPages} يتجاوز الحد الأقصى ${MAX_PAGES}`, 413, "pages");
   }
 
   interface RawPage {
@@ -297,8 +327,9 @@ async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
   const totalChars = cleaned.reduce((sum, page) => sum + page.text.length, 0);
   if (totalChars < 40) {
     throw new DocumentError(
-      "لم يُعثر على نص قابل للاستخراج في الـPDF (غالباً ملف ممسوح ضوئياً). حوّله إلى نص بـOCR أو ارفعه كـTXT/Markdown.",
+      "لم يُعثر على نص قابل للاستخراج في الـPDF (غالباً ملف ممسوح ضوئياً).",
       422,
+      "scanned",
     );
   }
 
@@ -309,6 +340,72 @@ async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
   }
 
   return finalize("pdf", cleaned, warnings);
+}
+
+/** يحوّل خرج مزوّد خارجي (Gemini) إلى مستند مستخرج بنفس شكل المحرك المحلي. */
+function documentFromFallback(result: PdfFallbackResult, reasonNote: string): ExtractedDocument {
+  const pages = result.pages
+    .map((page) => ({ page: page.page, text: cleanText(page.text) }))
+    .filter((page) => page.text !== "")
+    .map((page, index) => ({ page: index + 1, text: page.text }));
+  const totalChars = pages.reduce((sum, page) => sum + page.text.length, 0);
+  if (totalChars < 40) {
+    throw new DocumentError("لم يتمكن Gemini من استخراج نص قابل للاستخدام من هذا الـPDF. جرّب ملفاً أوضح أو ارفعه كـTXT/Markdown.", 422, "scanned");
+  }
+  if (pages.length > MAX_PAGES) throw new DocumentError(`عدد الصفحات ${pages.length} يتجاوز الحد الأقصى ${MAX_PAGES}`, 413, "pages");
+  const warnings = [`استُخرج نص الـPDF بواسطة Gemini (${result.model}) ${reasonNote}؛ راجع النص المستخرج للتأكد من دقته.`];
+  if (result.truncated) {
+    warnings.push("بلغ الاستخراج حدّ طول الخرج فقد تنقص نهاية المستند؛ قسّم الملف إلى أجزاء أصغر وارفعها تباعاً لضمان اكتماله.");
+  }
+  return finalize("pdf", pages, warnings);
+}
+
+/**
+ * PDF: المحرك المحلي (unpdf/pdf.js) أولاً. إن تعذّر تشغيله على الخادم أو كان الملف ممسوحاً ضوئياً (بلا نص)
+ * وتوفّر مفتاح Gemini، يُرسَل الملف إلى Gemini كـ inlineData لاستخراج النص (مع OCR). كلمة المرور والتلف وكثرة الصفحات أخطاء نهائية.
+ */
+async function extractPdf(bytes: Uint8Array, options: ExtractOptions): Promise<ExtractedDocument> {
+  let failure: DocumentError;
+  try {
+    return await extractPdfLocal(bytes);
+  } catch (error) {
+    if (error instanceof DocumentError) failure = error;
+    else {
+      console.error("[EduMaster] خطأ غير متوقع أثناء قراءة PDF:", error instanceof Error ? error.message : String(error));
+      failure = new DocumentError("تعذّر تشغيل محرك قراءة PDF على الخادم.", 500, "engine");
+    }
+  }
+  if (failure.code !== "scanned" && failure.code !== "engine") throw failure;
+
+  const note = failure.code === "scanned" ? "عبر OCR لأن الملف ممسوح ضوئياً بلا نص" : "لأن محرك القراءة المحلي لم يعمل في هذه البيئة";
+  if (options.pdfFallback) {
+    try {
+      const fallback = await options.pdfFallback(bytes);
+      if (fallback) return documentFromFallback(fallback, note);
+    } catch (error) {
+      if (error instanceof DocumentError) throw error;
+      console.error("[EduMaster] فشل استخراج PDF عبر Gemini:", error instanceof Error ? error.message : String(error));
+      throw new DocumentError(
+        failure.code === "scanned"
+          ? "الـPDF ممسوح ضوئياً وفشلت قراءته بالـOCR عبر Gemini (تحقق من المفتاح أو الحصة أو حجم الملف ثم أعد المحاولة)."
+          : "تعذّرت قراءة الـPDF: فشل المحرك المحلي وكذلك الاستخراج عبر Gemini. أعد المحاولة بعد قليل أو ارفع الملف كـTXT/Markdown.",
+        502,
+        failure.code,
+      );
+    }
+  }
+  if (failure.code === "scanned") {
+    throw new DocumentError(
+      "لم يُعثر على نص في الـPDF (غالباً ممسوح ضوئياً). فعّل GEMINI_API_KEY ليُقرأ بالـOCR، أو حوّله إلى نص وارفعه كـTXT/Markdown.",
+      422,
+      "scanned",
+    );
+  }
+  throw new DocumentError(
+    "تعذّر تشغيل محرك قراءة PDF على الخادم ولا يتوفر مفتاح Gemini للاحتياط. أضف GEMINI_API_KEY في إعدادات Vercel، أو ارفع المحاضرة كـTXT/Markdown.",
+    500,
+    "engine",
+  );
 }
 
 /* ════════════════════ TXT / Markdown ════════════════════ */
@@ -510,13 +607,12 @@ export async function extractDocument(
   fileName: string,
   bytes: Uint8Array,
   mime?: string,
+  options: ExtractOptions = {},
 ): Promise<ExtractedDocument> {
-  if (bytes.length === 0) throw new DocumentError("الملف فارغ", 422);
-  if (bytes.length > MAX_UPLOAD_BYTES) {
-    throw new DocumentError(`حجم الملف يتجاوز ${(MAX_UPLOAD_BYTES / 1024 / 1024).toFixed(0)}MB`, 413);
-  }
+  if (bytes.length === 0) throw new DocumentError("الملف فارغ", 422, "empty");
+  if (bytes.length > MAX_UPLOAD_BYTES) throw new DocumentError(oversizeMessage(bytes.length), 413, "size");
   const format = detectFormat(fileName, mime, bytes);
-  if (format === "pdf") return extractPdf(bytes);
+  if (format === "pdf") return extractPdf(bytes, options);
   if (format === "pptx") return extractPptx(bytes);
   if (format === "docx") return extractDocx(bytes);
   if (format === "md" || format === "txt") return extractPlainText(format, bytes);

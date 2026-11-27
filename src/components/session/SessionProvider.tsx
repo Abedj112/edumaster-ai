@@ -239,6 +239,15 @@ export interface ApiResult<T> {
 }
 
 /** يحلّل استجابة JSON من الواجهة الخلفية بشكل آمن. */
+/** رسالة عربية لرموز الحالة التي يردّ بها الخادم/المنصة بنص عادي (لا JSON)، مثل 413 من Vercel. */
+function httpStatusMessage(status: number): string {
+  if (status === 413) return "حجم الطلب أكبر من المسموح على الخادم (حد Vercel نحو 4MB). صغّر الملف أو قسّمه.";
+  if (status === 504 || status === 502) return "انتهت مهلة معالجة الخادم قبل اكتمال الطلب. جرّب ملفاً أصغر أو أعد المحاولة.";
+  if (status === 503) return "الخدمة غير متاحة مؤقتاً. أعد المحاولة بعد قليل.";
+  if (status === 429) return "طلبات كثيرة خلال وقت قصير. انتظر قليلاً ثم أعد المحاولة.";
+  return `خطأ ${status}`;
+}
+
 export async function readResult<T>(response: Response): Promise<ApiResult<T>> {
   let body: unknown = null;
   try {
@@ -252,6 +261,6 @@ export async function readResult<T>(response: Response): Promise<ApiResult<T>> {
     ok: response.ok && record?.ok !== false,
     status: response.status,
     data: (record as T | null) ?? null,
-    error: response.ok ? error : (error ?? `خطأ ${response.status}`),
+    error: response.ok ? error : (error ?? httpStatusMessage(response.status)),
   };
 }

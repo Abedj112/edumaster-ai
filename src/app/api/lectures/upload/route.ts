@@ -14,10 +14,11 @@ import { uploadFields } from "@/lib/schemas";
 import { parseBody } from "@/lib/validation";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { aiOverrideFromRequest, extractConceptsHybrid } from "@/lib/aiEngine";
+import { aiOverrideFromRequest, extractConceptsHybrid, extractPdfTextWithGemini } from "@/lib/aiEngine";
 import { denyCourseWrite } from "@/lib/access";
 import { requireRole } from "@/lib/auth";
 import { DocumentError, MAX_UPLOAD_BYTES, extractDocument } from "@/lib/documents";
+import { oversizeMessage } from "@/lib/uploadLimits";
 import { errorMessage, fail, json, clientKey } from "@/lib/http";
 import { notifyCourseStudents } from "@/lib/messages";
 import { IngestError, commitIngest, cumulativePages, planIngest, type IngestFileInfo, type IngestSummary } from "@/lib/ingest";
@@ -53,7 +54,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > MAX_UPLOAD_BYTES + 512 * 1024) {
-    return fail(413, `حجم الملف يتجاوز ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)}MB`);
+    return fail(413, oversizeMessage(declared), { code: "too_large" });
   }
 
   let form: FormData;
@@ -71,13 +72,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const forbidden = denyCourseWrite(guard, courseId);
   if (forbidden) return forbidden;
   if (file.size > MAX_UPLOAD_BYTES) {
-    return fail(413, `حجم الملف يتجاوز ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)}MB`);
+    return fail(413, oversizeMessage(file.size), { code: "too_large" });
   }
 
   let lectureIdForCleanup: string | null = null;
+  let stage: "extract" | "analyze" | "save" = "extract";
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const doc = await extractDocument(file.name || "lecture", bytes, file.type || undefined);
+    const override = aiOverrideFromRequest(request);
+    const doc = await extractDocument(file.name || "lecture", bytes, file.type || undefined, {
+      pdfFallback: (pdfBytes) => extractPdfTextWithGemini(pdfBytes, override),
+    });
+    stage = "analyze";
 
     const info: IngestFileInfo = {
       fileName: file.name || "lecture",
@@ -108,6 +114,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
 
     let summary: IngestSummary | null = null;
+    stage = "save";
     const saved = await updateDatabase((draft) => {
       const baselineErrors = validateDatabase(draft).errors;
       summary = commitIngest(draft, plan, doc, info, result, new Date());
@@ -152,6 +159,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (error instanceof DocumentError) return fail(error.status, error.message);
     if (error instanceof IngestError) return fail(error.status, error.message);
     if (error instanceof RejectedUpload) return fail(422, error.message, error.details);
-    return fail(500, "فشل رفع المحاضرة", errorMessage(error));
+    console.error(`[EduMaster] فشل رفع المحاضرة (مرحلة: ${stage}):`, errorMessage(error));
+    if (stage === "save") return fail(503, "تعذّر حفظ المحاضرة في قاعدة البيانات (تحقق من اتصال DATABASE_URL ثم أعد المحاولة).", errorMessage(error));
+    if (stage === "extract") return fail(500, "تعذّرت قراءة الملف على الخادم. أعد المحاولة، أو ارفعه بصيغة أخرى (TXT/Markdown).", errorMessage(error));
+    return fail(500, "فشل تحليل المحاضرة بعد قراءتها. أعد المحاولة بعد قليل.", errorMessage(error));
   }
 }

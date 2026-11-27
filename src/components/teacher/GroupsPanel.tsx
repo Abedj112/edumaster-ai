@@ -6,9 +6,10 @@
  * ولا يتم إلا لمجموعة مؤرشفة وبكتابة اسمها حرفياً. كل إجراء يعطي تغذية راجعة فورية.
  */
 
-import { Archive, ArchiveRestore, BookOpen, Check, Copy, ImagePlus, Link2, Lock, LockOpen, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Share2, Trash2, TriangleAlert, UserMinus, Users, X } from "lucide-react";
+import { Archive, ArchiveRestore, BookOpen, Check, Copy, ImagePlus, Link2, Lock, LockOpen, Pencil, Plus, RefreshCw, Search, Share2, Trash2, TriangleAlert, UserMinus, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import ActionMenu from "@/components/ActionMenu";
 import Avatar from "@/components/Avatar";
 import { EmptyState, SectionTitle, TONE_STYLES, TONES, type Tone } from "@/components/cards";
 import IconTile from "@/components/IconTile";
@@ -78,6 +79,7 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
   const [coverFor, setCoverFor] = useState<GroupView | null>(null);
   const [archiveFor, setArchiveFor] = useState<GroupView | null>(null);
   const [deleteFor, setDeleteFor] = useState<GroupView | null>(null);
+  const [deleteStartFor, setDeleteStartFor] = useState<GroupView | null>(null);
   const formRef = useRef<HTMLElement | null>(null);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
@@ -350,25 +352,27 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
                         <Users className="h-4 w-4" aria-hidden /> الطلاب
                       </Button>
                       {!readOnly ? (
-                        <details className="relative">
-                          <summary className="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-600 hover:bg-ink-50 [&::-webkit-details-marker]:hidden" aria-label={`مزيد من خيارات ${group.name}`}>
-                            <MoreHorizontal className="h-4 w-4" aria-hidden />
-                          </summary>
-                          <div className="absolute end-0 z-20 mt-1 w-56 overflow-hidden rounded-xl border border-ink-200 bg-white py-1 text-sm shadow-lg">
-                            <MenuItem icon={Pencil} onClick={() => { setEditingId(group.id); setEditName(group.name); setEditCourseName(group.courseName); setEditCourseCode(group.courseCode); }}>تعديل الاسم والمساق</MenuItem>
-                            {group.inviteCode ? <MenuItem icon={Link2} onClick={() => void copy(`link:${group.id}`, inviteLink(group.inviteCode ?? ""), "تم نسخ رابط الدعوة")}>نسخ رابط الدعوة</MenuItem> : null}
-                            {group.inviteCode ? <MenuItem icon={Share2} onClick={() => void share(group)}>إرسال الدعوة للطلاب</MenuItem> : null}
-                            <MenuItem icon={group.inviteEnabled ? Lock : LockOpen} onClick={() => void patch(group, { action: "set_invite", enabled: !group.inviteEnabled }, group.inviteEnabled ? "تم إيقاف الانضمام بالكود" : "تم فتح الانضمام بالكود")}>{group.inviteEnabled ? "إيقاف الانضمام" : "فتح الانضمام"}</MenuItem>
-                            {confirmRegen === group.id ? (
-                              <MenuItem icon={RefreshCw} danger onClick={() => void patch(group, { action: "regenerate_code" }, "تم توليد كود جديد؛ الكود القديم لم يعد يعمل")}>تأكيد: الكود القديم سيتوقف</MenuItem>
-                            ) : (
-                              <MenuItem icon={RefreshCw} keepOpen onClick={() => { setConfirmRegen(group.id); window.setTimeout(() => setConfirmRegen((current) => (current === group.id ? null : current)), 5000); }}>كود جديد</MenuItem>
-                            )}
-                            <MenuItem icon={ImagePlus} onClick={() => setCoverFor(group)}>{group.coverImage ? "تغيير الصورة" : "إضافة صورة"}</MenuItem>
-                            <div className="my-1 border-t border-ink-100" />
-                            <MenuItem icon={Archive} onClick={() => setArchiveFor(group)} testId={`archive-${group.id}`}>أرشفة المجموعة (نهاية الفصل)</MenuItem>
-                          </div>
-                        </details>
+                        <ActionMenu
+                          label={`مزيد من خيارات ${group.name}`}
+                          triggerTestId={`group-menu-${group.id}`}
+                          items={[
+                            { key: "edit", label: "تعديل الاسم والمساق", icon: Pencil, testId: `menu-edit-${group.id}`, onSelect: () => { setEditingId(group.id); setEditName(group.name); setEditCourseName(group.courseName); setEditCourseCode(group.courseCode); } },
+                            ...(group.inviteCode
+                              ? [
+                                  { key: "copy-code", label: "نسخ كود الانضمام", icon: Copy, testId: `menu-copy-code-${group.id}`, onSelect: () => void copy(`code:${group.id}`, group.inviteCode ?? "", `تم نسخ الكود ${group.inviteCode ?? ""}`) },
+                                  { key: "copy-link", label: "نسخ رابط الدعوة", icon: Link2, testId: `menu-copy-link-${group.id}`, onSelect: () => void copy(`link:${group.id}`, inviteLink(group.inviteCode ?? ""), "تم نسخ رابط الدعوة") },
+                                  { key: "share", label: "إرسال الدعوة للطلاب", icon: Share2, testId: `menu-share-${group.id}`, onSelect: () => void share(group) },
+                                ]
+                              : []),
+                            { key: "invite", label: group.inviteEnabled ? "إيقاف الانضمام" : "فتح الانضمام", icon: group.inviteEnabled ? Lock : LockOpen, testId: `menu-invite-${group.id}`, onSelect: () => void patch(group, { action: "set_invite", enabled: !group.inviteEnabled }, group.inviteEnabled ? "تم إيقاف الانضمام بالكود" : "تم فتح الانضمام بالكود") },
+                            confirmRegen === group.id
+                              ? { key: "regen", label: "تأكيد: الكود القديم سيتوقف", icon: RefreshCw, danger: true, testId: `menu-regen-confirm-${group.id}`, onSelect: () => void patch(group, { action: "regenerate_code" }, "تم توليد كود جديد؛ الكود القديم لم يعد يعمل") }
+                              : { key: "regen", label: "كود جديد", icon: RefreshCw, keepOpen: true, testId: `menu-regen-${group.id}`, onSelect: () => { setConfirmRegen(group.id); window.setTimeout(() => setConfirmRegen((current) => (current === group.id ? null : current)), 5000); } },
+                            { key: "cover", label: group.coverImage ? "تغيير الصورة" : "إضافة صورة", icon: ImagePlus, testId: `menu-cover-${group.id}`, onSelect: () => setCoverFor(group) },
+                            { key: "archive", label: "أرشفة المجموعة (نهاية الفصل)", icon: Archive, separatorBefore: true, testId: `archive-${group.id}`, onSelect: () => setArchiveFor(group) },
+                            { key: "delete", label: "حذف المجموعة…", icon: Trash2, danger: true, testId: `menu-delete-${group.id}`, onSelect: () => setDeleteStartFor(group) },
+                          ]}
+                        />
                       ) : null}
                     </div>
                   </div>
@@ -461,6 +465,34 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
         </Modal>
       ) : null}
 
+      {deleteStartFor ? (
+        <Modal open onClose={() => setDeleteStartFor(null)} title={`حذف ${deleteStartFor.name}`}>
+          <div className="space-y-4">
+            <p className="text-sm leading-7 text-ink-700">
+              الحذف النهائي لا رجعة فيه، ولا يتم إلا لمجموعة <strong>مؤرشفة</strong> حمايةً لبيانات الطلبة وملف الحضور. سنؤرشف المجموعة أولاً (للقراءة فقط وبإخطار الطلبة)، ثم تنتقل مباشرة إلى تأكيد الحذف بكتابة اسمها. يمكنك التوقف بعد الأرشفة واستعادتها لاحقاً.
+            </p>
+            <div className="flex justify-end gap-2 border-t border-ink-100 pt-3">
+              <Button onClick={() => setDeleteStartFor(null)}>إلغاء</Button>
+              <Button
+                tone="primary"
+                busy={busyId === deleteStartFor.id}
+                onClick={() =>
+                  void patch(deleteStartFor, { action: "archive" }, "أُرشفت المجموعة وأُخطر الطلبة؛ أكمل الحذف النهائي").then((result) => {
+                    if (result) {
+                      setDeleteStartFor(null);
+                      setDeleteFor(result);
+                    }
+                  })
+                }
+                data-testid="delete-start-confirm"
+              >
+                <Archive className="h-4 w-4" aria-hidden /> أرشفة ثم متابعة الحذف
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
+
       {deleteFor ? (
         <DeleteDialog
           group={deleteFor}
@@ -473,23 +505,6 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
         />
       ) : null}
     </div>
-  );
-}
-
-function MenuItem({ icon: Icon, children, onClick, danger = false, keepOpen = false, testId }: { icon: typeof Pencil; children: React.ReactNode; onClick: () => void; danger?: boolean; keepOpen?: boolean; testId?: string }) {
-  return (
-    <button
-      type="button"
-      data-testid={testId}
-      onClick={(event) => {
-        onClick();
-        if (!keepOpen) event.currentTarget.closest("details")?.removeAttribute("open");
-      }}
-      className={`flex w-full items-center gap-2.5 px-3 py-2 text-start hover:bg-ink-50 focus:outline-none focus-visible:bg-ink-50 ${danger ? "font-bold text-rose-700" : "text-ink-700"}`}
-    >
-      <Icon className="h-4 w-4 shrink-0 text-ink-400" aria-hidden />
-      {children}
-    </button>
   );
 }
 

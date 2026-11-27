@@ -38,7 +38,8 @@ interface UploadResponse {
   scopeNote: string;
 }
 
-const MAX_MB = 15;
+/* 4MB على Vercel (حد الدوال ~4.5MB) و15MB خلاف ذلك؛ يأتي من next.config.mjs. */
+const MAX_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB ?? "15") || 15;
 
 export default function SourcesPanel({ data, course, groupId, onChanged }: { data: Bootstrap; course: BootstrapCourse; groupId: string | null; onChanged: () => Promise<void> }) {
   const { apiFetch, writeBlocker } = useSession();
@@ -122,7 +123,11 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
   async function upload(): Promise<void> {
     if (!file) return;
     if (file.size > MAX_MB * 1024 * 1024) {
-      toast.error(`حجم الملف يتجاوز ${MAX_MB}MB`);
+      toast.error(`حجم الملف (${(file.size / 1024 / 1024).toFixed(1)}MB) يتجاوز الحد المسموح ${MAX_MB}MB. اضغط الـPDF أو قسّمه إلى أجزاء أصغر.`);
+      return;
+    }
+    if (file.size === 0) {
+      toast.error("الملف فارغ.");
       return;
     }
     setUploading(true);
@@ -132,7 +137,14 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
       form.set("courseId", course.id);
       if (title.trim()) form.set("title", title.trim());
       if (chapter.trim()) form.set("chapter", chapter.trim());
-      const result = await readResult<UploadResponse>(await apiFetch("/api/lectures/upload", { method: "POST", body: form }));
+      let response: Response;
+      try {
+        response = await apiFetch("/api/lectures/upload", { method: "POST", body: form });
+      } catch {
+        toast.error("تعذّر الاتصال بالخادم أثناء الرفع. تحقق من الإنترنت وأعد المحاولة.");
+        return;
+      }
+      const result = await readResult<UploadResponse>(response);
       if (!result.ok || !result.data) {
         toast.error(result.error ?? "فشل رفع المحاضرة");
         return;
