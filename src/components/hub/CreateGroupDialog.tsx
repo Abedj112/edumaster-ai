@@ -8,12 +8,11 @@ import { Button, Field, INPUT_CLASS, Modal, useToast } from "@/components/ui";
 import { invalidateGroups } from "@/components/useGroups";
 import type { GroupView } from "@/lib/groupViews";
 
-/** نافذة إنشاء مجموعة: اسم المساق ورقمه يكتبهما المدرس، ويُولَّد الكود فوراً ويظهر للنسخ. */
+/** نافذة إنشاء مجموعة: المدرس يكتب اسم المساق فقط؛ رقم المساق (CRS-NNNN) وكود الانضمام يُولَّدان تلقائياً ويظهران بعد الإنشاء. */
 export default function CreateGroupDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (group: GroupView) => void }) {
   const { apiFetch } = useSession();
   const toast = useToast();
   const [courseName, setCourseName] = useState("");
-  const [courseCode, setCourseCode] = useState("");
   const [name, setName] = useState("");
   const [capacity, setCapacity] = useState("100");
   const [busy, setBusy] = useState(false);
@@ -23,7 +22,6 @@ export default function CreateGroupDialog({ open, onClose, onCreated }: { open: 
 
   const reset = () => {
     setCourseName("");
-    setCourseCode("");
     setName("");
     setCapacity("100");
     setError(null);
@@ -41,7 +39,7 @@ export default function CreateGroupDialog({ open, onClose, onCreated }: { open: 
     setError(null);
     try {
       const result = await readResult<{ group: GroupView }>(
-        await apiFetch("/api/groups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ courseName: courseName.trim(), courseCode: courseCode.trim(), name: name.trim() || undefined, capacity: Number(capacity) || undefined }) }),
+        await apiFetch("/api/groups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ courseName: courseName.trim(), name: name.trim() || undefined, capacity: Number(capacity) || undefined }) }),
       );
       if (!result.ok || !result.data) {
         setError(result.error ?? "تعذّر إنشاء المجموعة");
@@ -72,6 +70,13 @@ export default function CreateGroupDialog({ open, onClose, onCreated }: { open: 
     <Modal open={open} onClose={close} title={created ? "تم إنشاء المجموعة" : "مجموعة جديدة"}>
       {created ? (
         <div className="space-y-4 text-center" data-testid="group-created">
+          <p className="text-sm text-ink-600" data-testid="created-course">
+            <span className="font-extrabold text-ink-900">{created.courseName}</span>
+            <span aria-hidden> · </span>
+            <span className="ltr inline-block rounded-md bg-ink-100 px-1.5 py-0.5 font-mono text-xs font-bold text-ink-700" data-testid="created-course-code" title="رقم المساق (يُولَّد تلقائياً)">
+              {created.courseCode}
+            </span>
+          </p>
           <p className="text-sm text-ink-600">
             شارك هذا الكود مع طلابك لينضموا إلى «{created.name}»:
           </p>
@@ -91,9 +96,11 @@ export default function CreateGroupDialog({ open, onClose, onCreated }: { open: 
           <Field label="اسم المساق">
             <input value={courseName} onChange={(event) => setCourseName(event.target.value)} className={INPUT_CLASS} placeholder="مثال: هياكل البيانات والخوارزميات" maxLength={80} required autoFocus data-testid="course-name-input" />
           </Field>
-          <Field label="رقم المساق / رمزه">
-            <input value={courseCode} onChange={(event) => setCourseCode(event.target.value)} className={`${INPUT_CLASS} ltr`} placeholder="مثال: CS201" maxLength={20} required data-testid="course-code-input" />
-          </Field>
+          <p className="flex items-center gap-2 rounded-xl border border-dashed border-ink-300 bg-ink-50 px-3 py-2 text-xs text-ink-600" data-testid="course-code-auto">
+            <span className="font-semibold text-ink-700">رقم المساق</span>
+            <span className="ltr rounded-md bg-white px-1.5 py-0.5 font-mono font-bold text-ink-500 ring-1 ring-ink-200">CRS-####</span>
+            يُولَّد تلقائياً عند الإنشاء ويظهر لك بعده.
+          </p>
           <Field label="اسم المجموعة (اختياري)">
             <input value={name} onChange={(event) => setName(event.target.value)} className={INPUT_CLASS} placeholder="مثال: شعبة الأحد صباحاً" maxLength={60} />
           </Field>
@@ -112,7 +119,7 @@ export default function CreateGroupDialog({ open, onClose, onCreated }: { open: 
           ) : null}
           <div className="flex justify-end gap-2 pt-1">
             <Button onClick={close}>إلغاء</Button>
-            <Button type="submit" tone="primary" busy={busy} disabled={!courseName.trim() || !courseCode.trim()} data-testid="create-group-submit">
+            <Button type="submit" tone="primary" busy={busy} disabled={!courseName.trim()} data-testid="create-group-submit">
               إنشاء وتوليد الكود
             </Button>
           </div>

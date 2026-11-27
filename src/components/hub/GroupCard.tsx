@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * بطاقة مجموعة في «مركز المجموعات»: أيقونة بإطار (أو صورة المجموعة)، الاسم والمساق والمدرس، العدد، ثم «القنوات»
+ * بطاقة مجموعة في «مركز المجموعات»: أيقونة بإطار (أو صورة المجموعة)، اسم المساق عنواناً رئيسياً وتحته اسم المجموعة/الشعبة،
+ * ثم رقم المساق والمدرس، العدد، ثم «القنوات»
  * (اختصارات مباشرة إلى أدوات المجموعة، للمدرس فقط) وأزرار إضافية.
  * البطاقة كلها قابلة للنقر (مؤشر يد + تظليل عند التحويم) وتفتح مساحة المجموعة؛ أزرار الإجراءات (إخفاء/أرشفة…)
  * تمنع انتشار النقر (stopPropagation) فلا تفتح المجموعة.
@@ -90,19 +91,19 @@ export default function GroupCard({
 
         <div className="min-w-0 flex-1 basis-56">
           <Link href={href} className="block focus:outline-none focus-visible:underline">
-            <h3 className="flex items-center gap-2 truncate text-base font-extrabold text-ink-900">
-              <span className="truncate">{group.name}</span>
+            <h3 className="flex items-center gap-2 truncate text-lg font-extrabold text-ink-900" data-testid="group-card-course">
+              <span className="truncate">{group.courseName || group.courseCode}</span>
               {archived ? <span className="chip shrink-0 bg-ink-600 text-white">مؤرشفة</span> : null}
             </h3>
           </Link>
-          <p className="flex items-center gap-1.5 truncate text-sm text-ink-600">
-            <span className="ltr font-semibold">{group.courseCode}</span>
-            <span aria-hidden>·</span>
-            <span className="truncate">{group.courseName || group.courseCode}</span>
+          <p className="truncate text-sm font-bold text-brand-800" data-testid="group-card-name">
+            {group.name}
           </p>
           <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-ink-500">
+            <span className="ltr font-semibold">{group.courseCode}</span>
+            <span aria-hidden>·</span>
             {group.teacherAvatarUrl ? <Avatar url={group.teacherAvatarUrl} name={group.teacherName} className="h-4 w-4" /> : null}
-            {group.teacherName}
+            <span className="truncate">{group.teacherName}</span>
           </p>
         </div>
 

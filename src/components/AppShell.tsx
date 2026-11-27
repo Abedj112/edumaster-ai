@@ -2,7 +2,9 @@
 
 /**
  * هيكل التطبيق: شريط جانبي (Sidebar) قابل للطيّ على الشاشات الواسعة، ودرج منزلق على الهاتف.
- * يحلّ محلّ الشريط العلوي القديم؛ عناصر التنقل تأتي من navFor(role) بحسب دور المستخدم.
+ * لا شريط علوي في مساحة العمل: الصفحة نظيفة من الأعلى والتنقل (بما فيه «كل المجموعات») من القائمة الجانبية فقط.
+ * زر الطيّ داخل الشريط الجانبي على الشاشات الواسعة، وزر القائمة في شريط الويدجات العائم على الهاتف.
+ * عناصر التنقل تأتي من navFor(role) بحسب دور المستخدم.
  */
 
 import type { UserRole } from "@/types/edumaster";
@@ -15,12 +17,10 @@ import {
   BrainCircuit,
   CalendarCheck,
   ClipboardCheck,
-  GraduationCap,
   LayoutDashboard,
   LogOut,
   Mail,
   Map as MapIcon,
-  Menu,
   PanelLeft,
   MessageCircleQuestion,
   Route,
@@ -44,7 +44,6 @@ import Avatar from "@/components/Avatar";
 import HebronLogo from "@/components/HebronLogo";
 import ProfileDialog from "@/components/ProfileDialog";
 import RealtimeNotifier from "@/components/RealtimeNotifier";
-import { ShellControlsContext } from "@/components/ShellContext";
 import SoundToggle, { SoundButton } from "@/components/SoundToggle";
 import DeptHeadActivation from "@/components/auth/DeptHeadActivation";
 import { useSession } from "@/components/session/SessionProvider";
@@ -53,7 +52,7 @@ import { resetGroups } from "@/components/useGroups";
 import { ROLE_HOME } from "@/lib/demoAccounts";
 import { getUnread, setUnread, subscribeUnread } from "@/lib/unreadStore";
 import { isExamActive } from "@/lib/examGuard";
-import { GROUP_PARAM, defaultTabFor, hrefForItem, isHubView, isNavActive, navFor, pageTitleFor, type NavGroup, type NavIcon, type NavItem } from "@/lib/navigation";
+import { GROUP_PARAM, defaultTabFor, hrefForItem, isHubView, isNavActive, navFor, type NavGroup, type NavIcon, type NavItem } from "@/lib/navigation";
 import { isTeacherRole } from "@/lib/roles";
 
 const ICONS: Record<NavIcon, LucideIcon> = {
@@ -203,11 +202,7 @@ function ShellInner({ children }: { children: ReactNode }) {
     }
   }, [collapsed]);
 
-  /* زر الشريط الواحد: درج على الشاشات الضيقة، وطيّ/توسيع على الواسعة. */
-  const toggleSidebar = useCallback(() => {
-    if (desktop) toggleCollapsed();
-    else setMobileOpen((open) => !open);
-  }, [desktop, toggleCollapsed]);
+  const openDrawer = useCallback(() => setMobileOpen(true), []);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -285,7 +280,6 @@ function ShellInner({ children }: { children: ReactNode }) {
   const aiLabel = !aiOnline ? "المحرك الذكي المحلي" : info.ai.activeProvider === "gemini" ? "Gemini Live" : `${info.ai.activeProvider} Live`;
   const isStudent = user.role === "student";
   const hub = isHubView(user.role, pathname, params);
-  const groupId = params.get(GROUP_PARAM);
   const closeDrawer = () => setMobileOpen(false);
 
   const accountPanel = (className: string) => (
@@ -362,13 +356,25 @@ function ShellInner({ children }: { children: ReactNode }) {
 
   const sidebar = (compact: boolean, drawer: boolean) => (
     <div className="flex h-full min-h-0 flex-col">
-      <div className={`flex items-center gap-2 px-3 pb-3 pt-4 ${compact ? "justify-center" : "justify-between"}`}>
+      <div className={`flex gap-2 px-3 pb-3 pt-4 ${compact ? "flex-col items-center" : "items-center justify-between"}`}>
         {brand(compact, true)}
         {drawer ? (
           <button type="button" onClick={closeDrawer} className="rounded-lg p-2 text-brand-100 hover:bg-white/10" aria-label="إغلاق القائمة">
             <X className="h-5 w-5" aria-hidden />
           </button>
-        ) : null}
+        ) : (
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            className="shrink-0 rounded-lg p-2 text-brand-100 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sun-300"
+            aria-label={collapsed ? "توسيع الشريط الجانبي" : "طيّ الشريط الجانبي"}
+            aria-expanded={!collapsed}
+            title={collapsed ? "توسيع الشريط الجانبي" : "طيّ الشريط الجانبي"}
+            data-testid="sidebar-toggle"
+          >
+            <PanelLeft className="h-5 w-5" aria-hidden />
+          </button>
+        )}
       </div>
 
       <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" aria-label="التنقل الرئيسي">
@@ -411,7 +417,7 @@ function ShellInner({ children }: { children: ReactNode }) {
       <AiSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       {isTeacherRole(user.role) || user.role === "student" ? <RealtimeNotifier /> : null}
-      <FloatingWidgets suppressed={mobileOpen} />
+      <FloatingWidgets suppressed={mobileOpen} onOpenMenu={hub || desktop ? undefined : openDrawer} />
     </>
   );
 
@@ -457,12 +463,8 @@ function ShellInner({ children }: { children: ReactNode }) {
     );
   }
 
-  /* مساحة الطالب (/student): لا شريط علوي أبيض؛ الشريطان الأخضران مثبّتان في أعلى الصفحة ويحملان زر الشريط الجانبي. */
-  const pinnedBars = isStudent && pathname === "/student";
-
-  /* مساحة العمل: شريط جانبي مثبّت من md، ودرج تحتها، وزر تبديل دائم في الشريط العلوي. */
+  /* مساحة العمل: شريط جانبي مثبّت من md (وزر الطيّ داخله)، ودرج على الهاتف يفتحه زر القائمة في الويدجات العائمة؛ بلا شريط علوي. */
   return (
-    <ShellControlsContext.Provider value={{ desktop, collapsed, mobileOpen, toggleSidebar }}>
     <div className="flex min-h-dvh">
       {desktop ? (
         <aside
@@ -485,40 +487,11 @@ function ShellInner({ children }: { children: ReactNode }) {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {pinnedBars ? null : (
-        <header className="sticky top-0 z-30 flex items-center gap-2 border-b border-ink-200/80 bg-white/80 px-3 py-2 shadow-sm backdrop-blur-md print:hidden">
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            className="rounded-lg p-2 text-ink-700 hover:bg-ink-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
-            aria-label={desktop ? (collapsed ? "توسيع الشريط الجانبي" : "طيّ الشريط الجانبي") : "فتح القائمة"}
-            aria-expanded={desktop ? !collapsed : mobileOpen}
-            data-testid="sidebar-toggle"
-          >
-            {desktop ? <PanelLeft className="h-6 w-6" aria-hidden /> : <Menu className="h-6 w-6" aria-hidden />}
-          </button>
-          {desktop ? null : (
-            <span className="rounded-lg bg-gradient-to-br from-brand-400 to-brand-700 p-1 text-white">
-              <GraduationCap className="h-4 w-4" aria-hidden />
-            </span>
-          )}
-          <span className="min-w-0 flex-1 truncate text-base font-extrabold text-ink-900">{pageTitleFor(pathname)}</span>
-          {groupId ? (
-            <Link href={ROLE_HOME[user.role]} className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs font-bold text-ink-700 hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400" data-testid="back-to-hub">
-              <LayoutGrid className="h-4 w-4" aria-hidden />
-              <span className="hidden sm:inline">كل المجموعات</span>
-            </Link>
-          ) : null}
-          {isTeacherRole(user.role) || isStudent ? <SoundButton /> : null}
-          <HebronLogo className="h-8 w-8" />
-        </header>
-        )}
         <div className="min-w-0 flex-1" key={pathname}>
           <div className="page-rise">{children}</div>
         </div>
       </div>
       {overlays}
     </div>
-    </ShellControlsContext.Provider>
   );
 }
