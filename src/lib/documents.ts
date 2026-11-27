@@ -13,6 +13,7 @@
 
 import JSZip from "jszip";
 
+import { sanitizePostgresText } from "@/lib/postgresText";
 import { MAX_UPLOAD_BYTES, oversizeMessage } from "@/lib/uploadLimits";
 import type { DocumentFormat } from "@/types/edumaster";
 
@@ -87,7 +88,8 @@ export function detectFormat(fileName: string, mime: string | undefined, bytes: 
 /* ════════════════════ التنظيف المشترك ════════════════════ */
 
 function cleanText(input: string): string {
-  return input
+  /* أول خطوة: إزالة \u0000 وأنصاف أزواج Unicode المنفردة (PostgreSQL يرفضها في TEXT وJSONB) قبل أي معالجة أخرى. */
+  return sanitizePostgresText(input)
     .replace(/^﻿/, "")
     .replace(/\r\n?/g, "\n")
     .replace(/[​-‍⁠‪-‮⁦-⁩]/g, "")
@@ -595,12 +597,15 @@ async function extractDocx(bytes: Uint8Array): Promise<ExtractedDocument> {
 
 /* ════════════════════ الواجهة ════════════════════ */
 
-function finalize(format: DocumentFormat, pages: ExtractedPage[], warnings: string[]): ExtractedDocument {
+function finalize(format: DocumentFormat, rawPages: ExtractedPage[], rawWarnings: string[]): ExtractedDocument {
+  /* شبكة أمان أخيرة لكل الصيغ (PDF/PPTX/DOCX/TXT/MD): لا يخرج من الاستخراج نص فيه محارف يرفضها PostgreSQL. */
+  const pages = rawPages.map((page) => ({ page: page.page, text: sanitizePostgresText(page.text) }));
+  const warnings = rawWarnings.map((warning) => sanitizePostgresText(warning));
   const firstHeading = pages
     .flatMap((page) => page.text.split("\n"))
     .map((line) => /^\s{0,3}#{1,2}\s+(.+?)\s*#*\s*$/.exec(line)?.[1]?.trim() ?? null)
     .find((value): value is string => value !== null && value.length > 0);
-  return { format, pages, warnings, detectedTitle: firstHeading ?? null };
+  return { format, pages, warnings, detectedTitle: firstHeading ? sanitizePostgresText(firstHeading) : null };
 }
 
 export async function extractDocument(

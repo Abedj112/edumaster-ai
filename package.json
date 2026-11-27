@@ -19,7 +19,7 @@
     "verify:auth": "tsx scripts/verify-auth.ts",
     "user:create": "tsx scripts/create-user.ts",
     "verify:qa": "tsx scripts/verify-qa.ts",
-    "verify:all": "npm run typecheck && npm run verify:seed && npm run verify:rag && npm run verify:auth && npm run verify:groups && npm run verify:live && npm run verify:qa && npm run verify:features && npm run verify:polls && npm run verify:security && npm run verify:cycle && npm run verify:empty && npm run verify:v3 && npm run verify:roles && npm run verify:validation && npm run verify:pdf && npm run verify:online && npm run verify:pg && npm run verify:v3:pg && npm run verify:online:pg",
+    "verify:all": "npm run typecheck && npm run verify:seed && npm run verify:rag && npm run verify:auth && npm run verify:groups && npm run verify:live && npm run verify:qa && npm run verify:features && npm run verify:polls && npm run verify:security && npm run verify:cycle && npm run verify:empty && npm run verify:v3 && npm run verify:roles && npm run verify:validation && npm run verify:pdf && npm run verify:sanitize && npm run verify:online && npm run verify:pg && npm run verify:v3:pg && npm run verify:online:pg",
     "verify:groups": "tsx scripts/verify-groups.ts",
     "rename:assistant": "node scripts/rename-assistant.mjs",
     "verify:live": "tsx scripts/verify-live.ts",
@@ -37,7 +37,8 @@
     "db:sql": "tsx scripts/export-sql.ts",
     "verify:roles": "tsx scripts/verify-roles.ts",
     "verify:validation": "tsx scripts/verify-validation.ts",
-    "verify:pdf": "tsx scripts/verify-pdf.ts"
+    "verify:pdf": "tsx scripts/verify-pdf.ts",
+    "verify:sanitize": "tsx scripts/verify-sanitize.ts"
   },
   "dependencies": {
     "@fontsource-variable/cairo": "^5.3.0",

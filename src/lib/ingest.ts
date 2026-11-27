@@ -19,6 +19,7 @@ import type { AnalysisPage } from "@/lib/contentAnalysis";
 import type { ExtractedDocument } from "@/lib/documents";
 import type { ExtractConceptsResult } from "@/lib/aiEngine";
 import { buildQualityAssurance } from "@/lib/analytics";
+import { sanitizePostgresValue } from "@/lib/postgresText";
 import { draftQuestionSet } from "@/lib/questionDrafts";
 import { truncate } from "@/lib/text";
 
@@ -141,7 +142,8 @@ export function commitIngest(
     ? [`يوجد في المساق محاضرة بنفس اسم الملف وحجمه («${duplicate.title}»): قد يكون هذا الرفع مكرراً، فراجع المفاهيم قبل الاعتماد.`]
     : [];
 
-  const analysis: LectureAnalysis = {
+  /* PostgreSQL يرفض \u0000 وأنصاف أزواج Unicode المنفردة: كل ما يُضاف إلى القاعدة هنا يُنظَّف قبل الحفظ (عنوان المحاضرة والمفاهيم والأسئلة والمقاطع). */
+  const analysis: LectureAnalysis = sanitizePostgresValue({
     engine: result.engine,
     provider: result.provider,
     model: result.model,
@@ -150,9 +152,9 @@ export function commitIngest(
     questionCount: 0,
     warnings: [...duplicateWarnings, ...doc.warnings, ...result.warnings].slice(0, 20),
     analyzedAt: nowIso,
-  };
+  });
 
-  const lecture: Lecture = {
+  const lecture: Lecture = sanitizePostgresValue({
     id: plan.lectureId,
     courseId: plan.courseId,
     order: plan.order,
@@ -171,18 +173,19 @@ export function commitIngest(
     uploadedAt: nowIso,
     analysis,
     ...(file.storedOriginal ? { hasOriginal: true } : {}),
-  };
+  });
 
-  const chunks: PageChunk[] = result.chunks.map((chunk) => ({ ...chunk }));
-  const pool = [...plan.existingConcepts, ...result.concepts];
-  const questions: Question[] = result.concepts.flatMap((concept) =>
-    draftQuestionSet(concept, pool, nowIso, "ai"),
+  const chunks: PageChunk[] = sanitizePostgresValue(result.chunks.map((chunk) => ({ ...chunk })));
+  const concepts: Concept[] = sanitizePostgresValue(result.concepts);
+  const pool = [...plan.existingConcepts, ...concepts];
+  const questions: Question[] = sanitizePostgresValue(
+    concepts.flatMap((concept) => draftQuestionSet(concept, pool, nowIso, "ai")),
   );
   lecture.analysis = { ...analysis, questionCount: questions.length };
 
   draft.lectures.push(lecture);
   draft.chunks.push(...chunks);
-  draft.concepts.push(...result.concepts);
+  draft.concepts.push(...concepts);
   draft.questions.push(...questions);
   course.totalPages = endPage;
   draft.qa = buildQualityAssurance(draft, now);

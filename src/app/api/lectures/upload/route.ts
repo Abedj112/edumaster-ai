@@ -24,6 +24,7 @@ import { notifyCourseStudents } from "@/lib/messages";
 import { IngestError, commitIngest, cumulativePages, planIngest, type IngestFileInfo, type IngestSummary } from "@/lib/ingest";
 import { validateDatabase } from "@/lib/integrity";
 import { deleteLectureFile, saveLectureFile } from "@/lib/lectureFiles";
+import { sanitizePostgresText, sanitizePostgresValue } from "@/lib/postgresText";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { getDatabase, updateDatabase } from "@/lib/db/storage";
 
@@ -42,7 +43,8 @@ class RejectedUpload extends Error {
 
 function formString(form: FormData, name: string): string {
   const value = form.get(name);
-  return typeof value === "string" ? value.trim() : "";
+  /* حقول النموذج تُنظَّف من \u0000 وأنصاف أزواج Unicode قبل أن تصل إلى عنوان المحاضرة أو أي استعلام. */
+  return typeof value === "string" ? sanitizePostgresText(value).trim() : "";
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -80,13 +82,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const override = aiOverrideFromRequest(request);
-    const doc = await extractDocument(file.name || "lecture", bytes, file.type || undefined, {
-      pdfFallback: (pdfBytes) => extractPdfTextWithGemini(pdfBytes, override),
-    });
+    const doc = sanitizePostgresValue(
+      await extractDocument(file.name || "lecture", bytes, file.type || undefined, {
+        pdfFallback: (pdfBytes) => extractPdfTextWithGemini(pdfBytes, override),
+      }),
+    );
     stage = "analyze";
 
     const info: IngestFileInfo = {
-      fileName: file.name || "lecture",
+      fileName: sanitizePostgresText(file.name || "").trim() || "lecture",
       sizeBytes: file.size,
       title: formString(form, "title") || null,
       chapter: formString(form, "chapter") || null,
@@ -99,18 +103,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     info.storedOriginal = storedOriginal;
     lectureIdForCleanup = storedOriginal ? plan.lectureId : null;
 
-    const result = await extractConceptsHybrid(
-      {
-        courseId: plan.courseId,
-        courseName: plan.courseName,
-        lectureId: plan.lectureId,
-        chapter: plan.chapter,
-        pages: cumulativePages(plan, doc),
-        clos: plan.clos,
-        existingConcepts: plan.existingConcepts,
-        conceptIdPrefix: plan.conceptIdPrefix,
-      },
-      aiOverrideFromRequest(request),
+    /* مخرجات الذكاء الاصطناعي (مفاهيم، مقاطع، أسئلة مقترحة) قد تحمل محارف مرفوضة في PostgreSQL فتُنظَّف قبل commitIngest. */
+    const result = sanitizePostgresValue(
+      await extractConceptsHybrid(
+        {
+          courseId: plan.courseId,
+          courseName: plan.courseName,
+          lectureId: plan.lectureId,
+          chapter: plan.chapter,
+          pages: cumulativePages(plan, doc),
+          clos: plan.clos,
+          existingConcepts: plan.existingConcepts,
+          conceptIdPrefix: plan.conceptIdPrefix,
+        },
+        aiOverrideFromRequest(request),
+      ),
     );
 
     let summary: IngestSummary | null = null;

@@ -10,6 +10,7 @@
  */
 
 import { MIGRATIONS, MIGRATIONS_TABLE_SQL } from "@/lib/db/pgSchema";
+import { sanitizePostgresText, stringifyForPostgres } from "@/lib/postgresText";
 import type { EduMasterDatabase } from "@/types/edumaster";
 
 export interface SqlTx {
@@ -116,15 +117,18 @@ function splitDatabase(database: EduMasterDatabase): { rows: Map<string, { colle
     if (Array.isArray(value)) {
       names.push(name);
       for (const item of value) {
-        const id = (item as { id?: unknown } | null)?.id;
-        if (typeof id !== "string" || id.length === 0) throw new PgStoreError(`سجل بلا معرّف نصي في المجموعة ${name}`);
-        rows.set(rowKey(name, id), { collection: name, id, json: JSON.stringify(item) });
+        const rawId = (item as { id?: unknown } | null)?.id;
+        if (typeof rawId !== "string" || rawId.length === 0) throw new PgStoreError(`سجل بلا معرّف نصي في المجموعة ${name}`);
+        /* كل نص يدخل PostgreSQL يمر من هنا: المحرف الصفري وأنصاف أزواج Unicode المنفردة تُزال قبل أي INSERT/UPDATE. */
+        const id = sanitizePostgresText(rawId);
+        if (id.length === 0) throw new PgStoreError(`معرّف سجل غير صالح في المجموعة ${name}`);
+        rows.set(rowKey(name, id), { collection: name, id, json: stringifyForPostgres(item) });
       }
     } else if (name !== "meta") {
-      state.set(name, JSON.stringify(value));
+      state.set(name, stringifyForPostgres(value));
     }
   }
-  state.set(COLLECTIONS_KEY, JSON.stringify(names.sort()));
+  state.set(COLLECTIONS_KEY, stringifyForPostgres(names.sort()));
   return { rows, state };
 }
 
@@ -238,7 +242,7 @@ export class PgStore {
       upserts.push(...rows.values());
     }
     const changedState = [...state].filter(([key, json]) => !known || known.state.get(key) !== json);
-    const metaJson = JSON.stringify(next.meta);
+    const metaJson = stringifyForPostgres(next.meta);
     const nextRevision = Number(next.meta.revision);
 
     await this.client.transaction(async (tx) => {
@@ -279,7 +283,7 @@ export class PgStore {
   /** يحفظ نسخة أرشيف دائمة (مثلاً سجل الرسائل قبل إعادة التهيئة). */
   async archive(kind: string, data: unknown): Promise<void> {
     await this.ensureSchema();
-    await this.client.transaction((tx) => tx.query("INSERT INTO edumaster_archive (kind, data) VALUES ($1, $2::jsonb)", [kind, JSON.stringify(data)]));
+    await this.client.transaction((tx) => tx.query("INSERT INTO edumaster_archive (kind, data) VALUES ($1, $2::jsonb)", [kind, stringifyForPostgres(data)]));
   }
 
   invalidate(): void {
