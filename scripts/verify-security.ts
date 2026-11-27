@@ -365,7 +365,12 @@ async function main(): Promise<void> {
   const rules = await config.headers();
   const all = rules.find((rule) => rule.source === "/:path*")?.headers ?? [];
   const header = (key: string): string | undefined => all.find((item) => item.key.toLowerCase() === key.toLowerCase())?.value;
-  check("X-Frame-Options: DENY", header("X-Frame-Options") === "DENY");
+  const denyRule = rules.find((rule) => rule.headers.some((item) => item.key === "X-Frame-Options" && item.value === "DENY"));
+  const denyPattern = denyRule ? new RegExp(`^${denyRule.source.replace(/^\//, "\\/")}$`) : null;
+  const sameOriginRule = rules.find((rule) => rule.headers.some((item) => item.key === "X-Frame-Options" && item.value === "SAMEORIGIN"));
+  check("X-Frame-Options: DENY لكل المسارات (الصفحات وAPI)", !!denyPattern && ["/", "/teacher", "/student", "/qa", "/login", "/api/state", "/api/lectures/ds-l1", "/api/lectures/ds-l1/pages", "/api/lectures/ds-l1/scope"].every((route) => denyPattern.test(route)), denyRule?.source);
+  check("الاستثناء الوحيد: ملف المحاضرة الأصلي SAMEORIGIN (للعارض المدمج) وليس DENY", !!denyPattern && !denyPattern.test("/api/lectures/ds-l1/file") && sameOriginRule?.source === "/api/lectures/:id/file", sameOriginRule?.source);
+  check("لا X-Frame-Options في القاعدة العامة (يتعارض مع الاستثناء)", header("X-Frame-Options") === undefined);
   check("X-Content-Type-Options: nosniff", header("X-Content-Type-Options") === "nosniff");
   check("Referrer-Policy: strict-origin-when-cross-origin", header("Referrer-Policy") === "strict-origin-when-cross-origin");
   check("Permissions-Policy يمنع الكاميرا والميكروفون والموقع", /camera=\(\)/.test(header("Permissions-Policy") ?? "") && /microphone=\(\)/.test(header("Permissions-Policy") ?? "") && /geolocation=\(\)/.test(header("Permissions-Policy") ?? ""));

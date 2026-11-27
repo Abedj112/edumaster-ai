@@ -157,12 +157,13 @@ export function validateDatabase(db: EduMasterDatabase, now: Date = new Date()):
   }
   for (const [courseId, lectures] of lecturesByCourse) {
     const sorted = [...lectures].sort((a, b) => a.startPage - b.startPage);
+    /* الترقيم تراكمي ولا تتداخل المحاضرات؛ أما الفجوة فمسموحة لأن حذف محاضرة من الوسط يُبقي أرقام الباقيات كما هي (يرجع إليها الطلبة والاستشهادات). */
     sorted.forEach((lecture, index) => {
       const previous = sorted[index - 1];
-      if (previous && lecture.startPage !== previous.endPage + 1)
-        c.error("lectures", lecture.id, `فجوة أو تداخل في الصفحات مع ${previous.id} (مساق ${courseId})`);
-      if (!previous && lecture.startPage !== 1)
-        c.error("lectures", lecture.id, "أول محاضرة يجب أن تبدأ من الصفحة 1");
+      if (previous && lecture.startPage <= previous.endPage)
+        c.error("lectures", lecture.id, `تداخل في الصفحات مع ${previous.id} (مساق ${courseId})`);
+      if (!previous && lecture.startPage < 1)
+        c.error("lectures", lecture.id, "أول محاضرة يجب ألا تبدأ قبل الصفحة 1");
     });
   }
 
@@ -412,8 +413,7 @@ export function validateDatabase(db: EduMasterDatabase, now: Date = new Date()):
     if (!studentIds.has(note.studentId)) c.error("notifications", note.id, `طالب غير موجود: ${note.studentId}`);
     if (!sectionIds.has(note.sectionId)) c.error("notifications", note.id, `شعبة غير موجودة: ${note.sectionId}`);
     if (!courseIds.has(note.courseId)) c.error("notifications", note.id, `مساق غير موجود: ${note.courseId}`);
-    if (note.conceptId !== null && !conceptIds.has(note.conceptId))
-      c.error("notifications", note.id, `مفهوم غير موجود: ${note.conceptId}`);
+    /* الإشعار سجل «إلحاق فقط»: قد يشير إلى مفهوم حُذفت محاضرته لاحقاً، وهذا أثر تاريخي مقبول (واجهة الطالب تتجاهله). */
   }
   checkUnique(c, "classroomSyncs", db.classroomSyncs);
   for (const log of db.classroomSyncs) {

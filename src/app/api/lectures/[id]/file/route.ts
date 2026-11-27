@@ -2,6 +2,9 @@
  * GET /api/lectures/:id/file — الملف الأصلي للمحاضرة لعرضه داخل المنصة.
  * محمي بالجلسة والصلاحية (مدرس المساق/ضمان الجودة، أو طالب في مجموعة المساق والمحاضرة معتمدة بكامل صفحاتها)،
  * ويُقدَّم بـ nosniff وCSP مقيِّدة حتى لا يُنفَّذ أي محتوى نشط.
+ * يُسمح بتضمينه داخل نفس الموقع فقط (X-Frame-Options: SAMEORIGIN + frame-ancestors 'self') ليعرضه عارض PDF الأصلي للمتصفح في
+ * <object>/<iframe> داخل DocumentViewer. لا نستخدم CSP sandbox هنا لأنها تعطّل عارض PDF المدمج في Chrome؛ يكفي
+ * default-src 'none' (لا نصوص ولا شبكة) وnosniff وأن المتصفح يشغّل PDF في بيئة معزولة خاصة به.
  */
 
 import { parseIdParam } from "@/lib/validation";
@@ -36,7 +39,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       "Content-Length": String(bytes.length),
       "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(safeName)}`,
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+      "X-Frame-Options": "SAMEORIGIN",
       "Cache-Control": "private, max-age=300",
     },
   });

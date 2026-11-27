@@ -204,7 +204,7 @@ async function main(): Promise<void> {
   const pagesS0 = await call(pagesRoute.GET, "GET", `/api/lectures/${lectureId}/pages`, { cookie: memberCookie, context: ctx(lectureId) });
   check("الطالب ممنوع من الأصل والنص قبل الاعتماد", fileS0.status === 403 && pagesS0.status === 403, [fileS0.status, pagesS0.status]);
   const fileT = await call(fileRoute.GET, "GET", `/api/lectures/${lectureId}/file`, { cookie: sami, context: ctx(lectureId) });
-  check("المدرس يقرأ الأصل بترويسات آمنة (nosniff + CSP)", fileT.status === 200 && fileT.headers.get("x-content-type-options") === "nosniff" && (fileT.headers.get("content-security-policy") ?? "").includes("sandbox"), [fileT.status, fileT.headers.get("content-security-policy")]);
+  check("المدرس يقرأ الأصل بترويسات آمنة (nosniff + CSP محكم + تضمين من نفس الموقع فقط)", fileT.status === 200 && fileT.headers.get("x-content-type-options") === "nosniff" && (fileT.headers.get("content-security-policy") ?? "").includes("default-src 'none'") && (fileT.headers.get("content-security-policy") ?? "").includes("frame-ancestors 'self'") && fileT.headers.get("x-frame-options") === "SAMEORIGIN", [fileT.status, fileT.headers.get("content-security-policy")]);
   check("محتوى الأصل مطابق للمرفوع", fileT.bytes.toString("utf8") === text);
   const noAuth = await call(fileRoute.GET, "GET", `/api/lectures/${lectureId}/file`, { context: ctx(lectureId) });
   check("بلا جلسة ⇒ 401", noAuth.status === 401, noAuth.status);

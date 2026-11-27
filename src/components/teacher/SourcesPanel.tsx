@@ -4,18 +4,21 @@
  * «المصادر التعليمية»: قسم واحد يجمع (المحاضرات والمواد + رفع المحاضرات + تحديد النطاق المعتمد).
  *  • زر علوي «+ رفع مصدر / محاضرة جديدة» يفتح نافذة رفع (PDF / TXT / MD).
  *  • بطاقة مبسّطة لكل محاضرة: عنوانها وحالتها، قفل/حفظ نطاق الصفحات المعتمد بنقرة واحدة (approvedPageRange)،
- *    فتحها للعرض أمام الطلبة، ومعاينة المحتوى المستخرج والمفاهيم وحالة أسئلتها.
+ *    فتحها للعرض أمام الطلبة، ومعاينة المحتوى المستخرج والمفاهيم وحالة أسئلتها، وزر «حذف» بنافذة تأكيد (DELETE /api/lectures/:id).
+ *  • النوافذ (الرفع والتأكيد) تُرسم عبر createPortal داخل document.body بتموضع fixed في منتصف الشاشة، فلا تتأثر بأي حاوية أب
+ *    (transform/overflow/تمرير) ولا تختفي خارج الشاشة.
  */
 
-import { CheckCircle2, ChevronDown, ChevronUp, Eye, FileUp, FileText, Library, Lock, LockOpen, Plus, Presentation, Sparkles, TriangleAlert } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, Eye, FileUp, FileText, Library, Lock, LockOpen, Plus, Presentation, Sparkles, Trash2, TriangleAlert, X } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { EmptyState } from "@/components/cards";
 import IconTile from "@/components/IconTile";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import type { Bootstrap, BootstrapCourse, BootstrapLecture, LectureDetail } from "@/components/teacher/types";
-import { Button, Field, INPUT_CLASS, Modal, Spinner, useToast } from "@/components/ui";
+import { Button, Field, INPUT_CLASS, Spinner, useToast } from "@/components/ui";
 import { useGroups } from "@/components/useGroups";
 import type { LectureListItem } from "@/app/api/lectures/route";
 import { BLOOM_LABELS, DIFFICULTY_LABELS } from "@/lib/labels";
@@ -41,14 +44,54 @@ interface UploadResponse {
 /* 4MB على Vercel (حد الدوال ~4.5MB) و15MB خلاف ذلك؛ يأتي من next.config.mjs. */
 const MAX_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB ?? "15") || 15;
 
+/**
+ * نافذة حوار تُرسم داخل document.body (createPortal): الحاوية fixed inset-0 z-[9999] وتوسّط النافذة أفقياً وعمودياً مهما كان
+ * موضع التمرير أو تموضع الحاويات الأب، والنافذة نفسها max-h-[90vh] مع تمرير داخلي. Esc والنقر على الخلفية يغلقانها ما لم تكن مشغولة.
+ */
+function PortalDialog({ open, onClose, title, wide = false, busy = false, testId, children }: { open: boolean; onClose: () => void; title: string; wide?: boolean; busy?: boolean; testId?: string; children: ReactNode }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && !busy) onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previous;
+    };
+  }, [open, busy, onClose]);
+  if (!open || !mounted) return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto p-4" role="dialog" aria-modal="true" aria-label={title} data-testid={testId}>
+      <button type="button" className="fixed inset-0 bg-brand-950/50 backdrop-blur-sm" aria-label="إغلاق" onClick={() => (busy ? undefined : onClose())} tabIndex={-1} />
+      <div className={`relative my-auto max-h-[90vh] w-full animate-pop overflow-y-auto rounded-3xl bg-white shadow-2xl ring-1 ring-ink-200 ${wide ? "max-w-2xl" : "max-w-md"}`} data-testid={testId ? `${testId}-box` : undefined}>
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 rounded-t-3xl border-b border-brand-900/40 bg-gradient-to-l from-brand-500 via-brand-700 to-brand-900 px-5 py-3.5">
+          <h2 className="text-base font-extrabold text-white">{title}</h2>
+          <button type="button" onClick={onClose} disabled={busy} className="rounded-lg p-1.5 text-white/85 hover:bg-white/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:opacity-50" aria-label="إغلاق">
+            <X className="h-5 w-5" aria-hidden />
+          </button>
+        </div>
+        <div className="p-4">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export default function SourcesPanel({ data, course, groupId, onChanged }: { data: Bootstrap; course: BootstrapCourse; groupId: string | null; onChanged: () => Promise<void> }) {
   const { apiFetch, writeBlocker } = useSession();
   const { groups } = useGroups();
   const [uploadOpen, setUploadOpen] = useState(false);
   const [viewable, setViewable] = useState<LectureListItem[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
+  /* محاضرات حُذفت للتو: تختفي من القائمة فوراً قبل أن يعود تحديث البيانات من الخادم. */
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
 
-  const lectures = useMemo(() => data.lectures.filter((lecture) => lecture.courseId === course.id).sort((a, b) => a.order - b.order), [data.lectures, course.id]);
+  const lectures = useMemo(() => data.lectures.filter((lecture) => lecture.courseId === course.id && !removed.has(lecture.id)).sort((a, b) => a.order - b.order), [data.lectures, course.id, removed]);
 
   /* قائمة العرض (صيغة العارض) تُجلب مرة لكل تغيّر في المحاضرات؛ فشلها لا يمنع إدارة النطاق. */
   const lectureKey = lectures.map((lecture) => `${lecture.id}:${lecture.approvedPageRange?.from ?? 0}-${lecture.approvedPageRange?.to ?? 0}`).join("|");
@@ -95,7 +138,18 @@ export default function SourcesPanel({ data, course, groupId, onChanged }: { dat
         <ul className="grid gap-4">
           {lectures.map((lecture) => (
             <li key={lecture.id}>
-              <SourceCard lecture={lecture} canView={viewable.some((item) => item.id === lecture.id)} onView={() => setOpenId(lecture.id)} onChanged={onChanged} />
+              <SourceCard
+                lecture={lecture}
+                listing={viewable.find((item) => item.id === lecture.id) ?? null}
+                canView={viewable.some((item) => item.id === lecture.id)}
+                onView={() => setOpenId(lecture.id)}
+                onChanged={onChanged}
+                onDeleted={async (lectureId) => {
+                  setRemoved((current) => new Set(current).add(lectureId));
+                  setViewable((current) => current.filter((item) => item.id !== lectureId));
+                  await onChanged();
+                }}
+              />
             </li>
           ))}
         </ul>
@@ -162,7 +216,7 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
   }
 
   return (
-    <Modal open={open} onClose={close} title={`رفع مصدر إلى ${course.name}`} wide>
+    <PortalDialog open={open} onClose={close} title={`رفع مصدر إلى ${course.name}`} wide busy={uploading} testId="upload-dialog">
       <p className="mb-4 text-sm text-ink-600">
         PDF أو TXT أو Markdown (حتى {MAX_MB}MB). يُستخرج النص الحقيقي لكل صفحة ويُرقَّم تراكمياً بعد صفحة {course.totalPages}، ثم تُستخرج المفاهيم وتُولَّد أسئلة مسودّة <strong>غير معتمدة</strong>.
       </p>
@@ -219,11 +273,11 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
           ) : null}
         </div>
       ) : null}
-    </Modal>
+    </PortalDialog>
   );
 }
 
-function SourceCard({ lecture, canView, onView, onChanged }: { lecture: BootstrapLecture; canView: boolean; onView: () => void; onChanged: () => Promise<void> }) {
+function SourceCard({ lecture, listing, canView, onView, onChanged, onDeleted }: { lecture: BootstrapLecture; listing: LectureListItem | null; canView: boolean; onView: () => void; onChanged: () => Promise<void>; onDeleted: (lectureId: string) => Promise<void> }) {
   const { apiFetch, writeBlocker } = useSession();
   const toast = useToast();
   const range = lecture.approvedPageRange;
@@ -233,6 +287,8 @@ function SourceCard({ lecture, canView, onView, onChanged }: { lecture: Bootstra
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<LectureDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   /* مزامنة الحقول مع النطاق المحفوظ بعد إعادة التحميل. */
   useEffect(() => {
@@ -269,6 +325,29 @@ function SourceCard({ lecture, canView, onView, onChanged }: { lecture: Bootstra
     }
   }
 
+  async function deleteLecture(): Promise<void> {
+    setDeleting(true);
+    try {
+      let response: Response;
+      try {
+        response = await apiFetch(`/api/lectures/${encodeURIComponent(lecture.id)}`, { method: "DELETE" });
+      } catch {
+        toast.error("تعذّر الاتصال بالخادم أثناء الحذف. أعد المحاولة.");
+        return;
+      }
+      const result = await readResult<{ deleted: { title: string; concepts: number; questions: number }; originalDeleted: boolean }>(response);
+      if (!result.ok || !result.data) {
+        toast.error(result.error ?? "تعذّر حذف المحاضرة");
+        return;
+      }
+      toast.success(`حُذفت «${result.data.deleted.title}» مع ${result.data.deleted.concepts} مفاهيم و${result.data.deleted.questions} سؤالاً${result.data.originalDeleted ? "" : " (تعذّر حذف ملفها الأصلي؛ سيبقى مخزّناً حتى يُنظَّف)"}`);
+      setConfirmOpen(false);
+      await onDeleted(lecture.id);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   async function toggleOpen(): Promise<void> {
     const next = !open;
     setOpen(next);
@@ -299,6 +378,12 @@ function SourceCard({ lecture, canView, onView, onChanged }: { lecture: Bootstra
                   {lecture.analysis.engine === "ai" ? "ذكاء اصطناعي" : "محرك محلي"}
                 </span>
               ) : null}
+              {listing && !listing.hasOriginal ? (
+                <span className="chip bg-amber-500 text-slate-950" title="رُفعت قبل حفظ الملفات الأصلية: أعد رفع الملف ليظهر الأصل ثم احذف هذه النسخة" data-testid={`old-copy-${lecture.id}`}>
+                  <TriangleAlert className="h-3 w-3" aria-hidden />
+                  نسخة قديمة — أعد الرفع لعرض الأصل
+                </span>
+              ) : null}
               <span>
                 ص. <span className="ltr">{lecture.startPage}–{lecture.endPage}</span> ({totalPages})
               </span>
@@ -325,6 +410,17 @@ function SourceCard({ lecture, canView, onView, onChanged }: { lecture: Bootstra
               عرض للطلبة
             </Button>
           ) : null}
+          <button
+            type="button"
+            onClick={() => setConfirmOpen(true)}
+            disabled={writeBlocker !== null}
+            title={writeBlocker ?? "حذف المصدر نهائياً"}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
+            data-testid={`delete-${lecture.id}`}
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
+            حذف
+          </button>
         </div>
       </div>
 
@@ -438,6 +534,30 @@ function SourceCard({ lecture, canView, onView, onChanged }: { lecture: Bootstra
           )}
         </div>
       ) : null}
+      <PortalDialog open={confirmOpen} onClose={() => setConfirmOpen(false)} title="حذف المصدر / المحاضرة" busy={deleting} testId={`delete-dialog-${lecture.id}`}>
+        <div className="space-y-3 text-sm text-ink-700">
+          <p>
+            هل تريد حذف «<strong className="text-ink-900">{lecture.title}</strong>» نهائياً؟
+          </p>
+          <ul className="list-disc space-y-1 ps-5 text-xs text-ink-600">
+            <li>
+              صفحاتها المستخرجة ({lecture.chunkCount} مقطعاً) و{lecture.conceptCount} مفاهيم و{stats.total} سؤالاً من بنك الأسئلة.
+            </li>
+            <li>ملفها الأصلي المحفوظ في قاعدة البيانات.</li>
+            <li>سجلات تعلّم الطلبة المرتبطة بمفاهيمها (جلسات مرشد والمحاولات والإتقان والتشخيص والخطط العلاجية).</li>
+          </ul>
+          <p className="rounded-lg border border-rose-300 bg-rose-50 p-2 text-xs font-semibold text-rose-900">لا يمكن التراجع عن الحذف. إن كنت تريد فقط إخفاءها عن الطلبة فاستعمل «فك القفل» بدلاً من الحذف.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <Button onClick={() => setConfirmOpen(false)} disabled={deleting} data-testid={`delete-cancel-${lecture.id}`}>
+              إلغاء
+            </Button>
+            <Button tone="danger" busy={deleting} onClick={() => void deleteLecture()} data-testid={`delete-confirm-${lecture.id}`}>
+              <Trash2 className="h-4 w-4" aria-hidden />
+              حذف نهائياً
+            </Button>
+          </div>
+        </div>
+      </PortalDialog>
     </article>
   );
 }

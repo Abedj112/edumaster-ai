@@ -73,14 +73,18 @@ export async function readLectureFile(lectureId: string): Promise<Buffer | null>
   }
 }
 
-export async function deleteLectureFile(lectureId: string): Promise<void> {
-  if (!SAFE_ID.test(lectureId)) return;
+/** يحذف الأصل من قاعدة البيانات (وضع PostgreSQL) ومن القرص إن وُجد. يُرجع false إن تعذّر الحذف من القاعدة (سبب في السجل). */
+export async function deleteLectureFile(lectureId: string): Promise<boolean> {
+  if (!SAFE_ID.test(lectureId)) return true;
+  let removed = true;
   try {
     const pg = await getPgStoreForFiles();
     if (pg) await pg.deleteLectureFile(lectureId);
   } catch (error) {
+    removed = false;
     console.error("[EduMaster] تعذّر حذف الملف الأصلي من قاعدة البيانات:", error instanceof Error ? error.message : String(error));
   }
   const file = fileFor(lectureId);
   if (file) await fs.rm(file, { force: true }).catch(() => undefined);
+  return removed;
 }

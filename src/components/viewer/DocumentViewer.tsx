@@ -1,13 +1,15 @@
 "use client";
 
 /**
- * العارض المدمج للمحاضرات والشرائح والمواد (للمدرس والطالب). يعرض PDF بصفحاته الأصلية (pdf.js، تحميل كسول)، وأي صيغة أخرى
- * (PPTX/DOCX/TXT/MD) أو أي فشل في فتح الأصل عبر النص المفهرس صفحةً صفحة. أثناء العرض تبقى لوحة جانبية بجانب المحتوى
+ * العارض المدمج للمحاضرات والشرائح والمواد (للمدرس والطالب). يعرض PDF بثلاث طرق: (١) عارض المتصفح الأصلي داخل <object> على الشاشات
+ * الكبيرة — محرك المتصفح يرسم الخطوط العربية متصلة تماماً؛ (٢) عارض المنصة (pdf.js على canvas، dir=ltr) بديلاً تلقائياً للهواتف
+ * أو عند تعذّر العرض المدمج؛ (٣) النص المفهرس صفحةً صفحة لأي صيغة أخرى (PPTX/DOCX/TXT/MD) أو عند فشل الأصل.
+ * زر «تحميل PDF» ظاهر دائماً في الشريط، وللمدرس تنبيه صغير إن كانت المحاضرة قديمة بلا ملف أصلي محفوظ. أثناء العرض تبقى لوحة جانبية بجانب المحتوى
  * (للمدرس: أسئلة الطلبة المجهولة لحظياً مرتبة؛ للطالب: الاستطلاع المفتوح وخانة «اسأل بسرية») دون أن تخفي المحتوى.
  * يعمل بملء الشاشة مع اللوحة الجانبية، وتنقّل بلوحة المفاتيح (← التالي / → السابق في الواجهة العربية).
  */
 
-import { ArrowRight, ChevronLeft, ChevronRight, Download, FileText, Maximize2, Minimize2, MessageCircleQuestion, Minus, PanelLeftClose, Plus, Presentation } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Download, FileText, Maximize2, Minimize2, MessageCircleQuestion, Minus, PanelLeftClose, Plus, Presentation, TriangleAlert } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -30,6 +32,15 @@ const PdfCanvas = dynamic(() => import("@/components/viewer/PdfCanvas"), {
 interface TextPage {
   page: number;
   text: string;
+}
+
+type ViewMode = "native" | "original" | "text";
+
+/** هل يصلح عارض المتصفح الأصلي؟ شاشة كبيرة بمؤشر دقيق ومتصفح يعرض PDF مدمجاً (الهواتف تستعمل عارض المنصة). */
+function nativePdfSupported(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const desktop = window.matchMedia("(min-width: 1024px) and (hover: hover) and (pointer: fine)").matches;
+  return desktop && (navigator as Navigator & { pdfViewerEnabled?: boolean }).pdfViewerEnabled === true;
 }
 
 const FORMAT_LABEL: Record<string, string> = { pdf: "PDF", pptx: "عرض تقديمي", docx: "مستند Word", txt: "نص", md: "نص Markdown" };
@@ -71,7 +82,10 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [pages, setPages] = useState<TextPage[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [mode, setMode] = useState<"original" | "text">(lecture.format === "pdf" && lecture.hasOriginal ? "original" : "text");
+  const hasPdf = lecture.format === "pdf" && lecture.hasOriginal;
+  const [nativeAvailable] = useState<boolean>(() => hasPdf && nativePdfSupported());
+  const [nativeFailed, setNativeFailed] = useState(false);
+  const [mode, setMode] = useState<ViewMode>(hasPdf ? (nativeAvailable ? "native" : "original") : "text");
   const [pdfPages, setPdfPages] = useState(0);
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(1);
@@ -86,6 +100,27 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
   }, []);
 
   const fileUrl = `/api/lectures/${encodeURIComponent(lecture.id)}/file`;
+
+  /* فحص مسبق للملف الأصلي قبل تضمينه في عارض المتصفح (HEAD بلا تنزيل)؛ أي فشل ⇒ ننتقل تلقائياً إلى عارض المنصة. */
+  useEffect(() => {
+    if (mode !== "native") return undefined;
+    let alive = true;
+    void (async () => {
+      try {
+        const response = await fetch(fileUrl, { method: "HEAD", credentials: "same-origin" });
+        const type = response.headers.get("content-type") ?? "";
+        if (alive && (!response.ok || !type.includes("application/pdf"))) throw new Error(`HTTP ${response.status}`);
+      } catch (reason) {
+        if (!alive) return;
+        console.warn("[EduMaster] تعذّر العرض المدمج للمتصفح، سيُستخدم عارض المنصة:", reason);
+        setNativeFailed(true);
+        setMode("original");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [mode, fileUrl]);
 
   /* النص المفهرس: يُجلب عند الحاجة (وضع النص أو سقوط عارض الأصل). */
   const needText = mode === "text";
@@ -107,7 +142,7 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
     };
   }, [needText, pages, apiFetch, lecture.id]);
 
-  const total = mode === "original" ? pdfPages : (pages?.length ?? 0);
+  const total = mode === "original" ? pdfPages : mode === "native" ? 0 : (pages?.length ?? 0);
   const clamp = useCallback((value: number) => Math.min(Math.max(1, value), Math.max(1, total)), [total]);
   useEffect(() => setPage((current) => clamp(current)), [clamp]);
 
@@ -165,12 +200,17 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
           </div>
         </div>
 
-        {lecture.format === "pdf" && lecture.hasOriginal ? (
+        {hasPdf ? (
           <div className="inline-flex overflow-hidden rounded-lg border border-ink-200 text-xs font-bold" role="group" aria-label="طريقة العرض">
-            <button type="button" onClick={() => setMode("original")} aria-pressed={mode === "original"} className={`px-2.5 py-1.5 ${mode === "original" ? "bg-brand-600 text-white" : "bg-white text-ink-700 hover:bg-ink-50"}`}>
+            {nativeAvailable && !nativeFailed ? (
+              <button type="button" onClick={() => setMode("native")} aria-pressed={mode === "native"} data-testid="mode-native" className={`px-2.5 py-1.5 ${mode === "native" ? "bg-brand-600 text-white" : "bg-white text-ink-700 hover:bg-ink-50"}`}>
+                المتصفح
+              </button>
+            ) : null}
+            <button type="button" onClick={() => setMode("original")} aria-pressed={mode === "original"} data-testid="mode-canvas" className={`px-2.5 py-1.5 ${mode === "original" ? "bg-brand-600 text-white" : "bg-white text-ink-700 hover:bg-ink-50"}`}>
               الصفحات
             </button>
-            <button type="button" onClick={() => setMode("text")} aria-pressed={mode === "text"} className={`px-2.5 py-1.5 ${mode === "text" ? "bg-brand-600 text-white" : "bg-white text-ink-700 hover:bg-ink-50"}`}>
+            <button type="button" onClick={() => setMode("text")} aria-pressed={mode === "text"} data-testid="mode-text" className={`px-2.5 py-1.5 ${mode === "text" ? "bg-brand-600 text-white" : "bg-white text-ink-700 hover:bg-ink-50"}`}>
               النص
             </button>
           </div>
@@ -188,6 +228,7 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
           </div>
         ) : null}
 
+        {mode !== "native" ? (
         <div className="inline-flex items-center gap-1" role="group" aria-label="التنقل بين الصفحات">
           <Button small onClick={() => go(-1)} disabled={page <= 1} aria-label="السابق" data-testid="viewer-prev">
             <ChevronRight className="h-4 w-4" aria-hidden />
@@ -199,6 +240,7 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
             <ChevronLeft className="h-4 w-4" aria-hidden />
           </Button>
         </div>
+        ) : null}
 
         {lecture.hasOriginal ? (
           <a
@@ -223,9 +265,33 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
         ) : null}
       </div>
 
+      {role === "teacher" && !lecture.hasOriginal ? (
+        <p className="flex items-start gap-2 border-b border-amber-300 bg-amber-100 px-3 py-2 text-xs font-semibold text-amber-950" role="note" data-testid="no-original-note">
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <span>
+            هذه المحاضرة نسخة قديمة بلا {lecture.format === "pdf" ? "ملف PDF أصلي" : "ملف أصلي"} محفوظ (رُفعت قبل التحديث)، فيُعرض النص المستخرج فقط. أعد رفع الملف من «+ رفع مصدر / محاضرة جديدة» ليظهر الأصل للطلبة وللمدرس، ثم احذف النسخة القديمة.
+          </span>
+        </p>
+      ) : null}
+
       <div className="flex min-h-0 flex-1 flex-col gap-0 lg:flex-row">
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 sm:p-4" data-testid="viewer-content">
-          {mode === "original" ? (
+          {mode === "native" ? (
+            <object data={`${fileUrl}#toolbar=1&navpanes=0&view=FitH`} type="application/pdf" aria-label={`الملف الأصلي: ${lecture.title}`} className="block h-full min-h-[28rem] w-full rounded-lg border border-ink-200 bg-white" data-testid="native-pdf">
+              <div className="space-y-3 p-6 text-center text-sm text-ink-700">
+                <p>متصفحك لا يعرض ملفات PDF داخل الصفحة.</p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button small tone="primary" onClick={() => setMode("original")}>
+                    استخدم عارض المنصة
+                  </Button>
+                  <a href={fileUrl} download={lecture.fileName} className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs font-bold text-ink-700 hover:bg-ink-50">
+                    <Download className="h-3.5 w-3.5" aria-hidden />
+                    تحميل PDF
+                  </a>
+                </div>
+              </div>
+            </object>
+          ) : mode === "original" ? (
             <PdfCanvas
               url={fileUrl}
               page={page}

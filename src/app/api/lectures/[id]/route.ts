@@ -4,15 +4,23 @@
  *   ?pages=false لتخطي نص الصفحات.
  * الصلاحيات: المدرس لمساقاته، وضمان الجودة للقراءة، والرمز؛ الطالب ⇒ 403
  * (الطالب لا يقرأ النص الخام؛ يصله المحتوى المعتمد فقط عبر جلسات مرشد).
+ *
+ * DELETE /api/lectures/:id
+ *   حذف المحاضرة نهائياً: صفحاتها (المقاطع) ومفاهيمها وأسئلتها وسجلات تعلّم الطلبة المرتبطة بمفاهيمها
+ *   (lib/lectureDeletion)، ثم ملفها الأصلي الثنائي من edumaster_lecture_files (أو القرص محلياً).
+ *   الصلاحية: مدرس المساق المالك أو الرمز؛ ضمان الجودة للقراءة فقط ⇒ 403.
  */
 
 import { parseQuery, parseIdParam } from "@/lib/validation";
 import { lectureDetailQuery } from "@/lib/schemas";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { denyCourseRead } from "@/lib/access";
+import { courseIdOfLecture, denyCourseRead, denyCourseWrite } from "@/lib/access";
 import { requireRole } from "@/lib/auth";
 import { errorMessage, fail, json } from "@/lib/http";
+import { deleteLectureCascade } from "@/lib/lectureDeletion";
+import { deleteLectureFile } from "@/lib/lectureFiles";
+import { errorResponse, guardedUpdate } from "@/lib/mutate";
 import { isConceptInApprovedScope } from "@/lib/scope";
 
 export const dynamic = "force-dynamic";
@@ -74,5 +82,35 @@ export async function GET(
     });
   } catch (error) {
     return fail(500, "تعذّر قراءة المحاضرة", errorMessage(error));
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+): Promise<NextResponse> {
+  const guard = await requireRole(request, ["instructor"]);
+  if (!guard.ok) return guard.response;
+  const { id } = await context.params;
+  const idCheck = parseIdParam(id);
+  if (!idCheck.ok) return idCheck.response;
+  const courseId = courseIdOfLecture(guard.db, id);
+  if (!courseId) return fail(404, "المحاضرة غير موجودة");
+  const forbidden = denyCourseWrite(guard, courseId);
+  if (forbidden) return forbidden;
+
+  try {
+    const { value: summary, revision } = await guardedUpdate((draft) => deleteLectureCascade(draft, id, new Date()));
+    /* الملف الثنائي يُحذف بعد نجاح حذف السجلات؛ فشله لا يُرجع المحاضرة (بايتات يتيمة فقط) ويُسجَّل للمتابعة. */
+    let originalDeleted = true;
+    try {
+      originalDeleted = await deleteLectureFile(id);
+    } catch (error) {
+      originalDeleted = false;
+      console.error("[EduMaster] تعذّر حذف الملف الأصلي للمحاضرة المحذوفة", id, error);
+    }
+    return json({ ok: true, revision, deleted: summary, originalDeleted });
+  } catch (error) {
+    return errorResponse(error, "تعذّر حذف المحاضرة");
   }
 }
