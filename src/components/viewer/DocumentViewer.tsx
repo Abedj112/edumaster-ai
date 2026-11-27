@@ -200,10 +200,16 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
           </Button>
         </div>
 
-        {lecture.hasOriginal && lecture.format !== "pdf" ? (
-          <a href={fileUrl} download={lecture.fileName} className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs font-bold text-ink-700 hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
+        {lecture.hasOriginal ? (
+          <a
+            href={fileUrl}
+            download={lecture.fileName}
+            title="تنزيل الملف الأصلي أو فتحه في عارض جهازك"
+            data-testid="viewer-download"
+            className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs font-bold text-ink-700 hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+          >
             <Download className="h-3.5 w-3.5" aria-hidden />
-            <span className="hidden sm:inline">الأصل</span>
+            <span>{lecture.format === "pdf" ? "تحميل PDF" : "تحميل الأصل"}</span>
           </a>
         ) : null}
         <Button small onClick={() => void toggleFullscreen()} aria-label={fullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة"} data-testid="viewer-fullscreen">

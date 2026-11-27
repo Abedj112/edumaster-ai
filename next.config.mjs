@@ -36,8 +36,13 @@ const nextConfig = {
       },
       {
         /* صفحات التطبيق لا تُخزَّن (زر «رجوع» بعد الخروج لا يعرض بيانات)؛ الملفات الثابتة المُجزَّأة تحتفظ بتخزينها. */
-        source: "/((?!_next/static|_next/image|icon.svg).*)",
+        source: "/((?!_next/static|_next/image|icon.svg|pdfjs/).*)",
         headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }],
+      },
+      {
+        /* أصول pdf.js (خطوط وcmaps وwasm) ثابتة لكل إصدار: تُخزَّن يوماً مع إعادة تحقق في الخلفية فلا تُحمَّل مع كل صفحة. */
+        source: "/pdfjs/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
       },
       {
         source: "/api/:path*",
