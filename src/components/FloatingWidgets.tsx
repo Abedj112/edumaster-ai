@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * شريط الويدجات العائم أسفل يسار الشاشة (fixed bottom-5 left-5 z-40): زر Gemini السريع + زر الإشعارات الموحّد بشارة عدّاد.
+ * شريط الويدجات العائم أسفل يسار الشاشة (fixed bottom-5 left-5 z-40): زر Gemini السريع + زر الإشعارات الموحّد بشارة عدّاد،
+ * وعلى الهاتف داخل مساحة العمل زر «القائمة» الذي يفتح الشريط الجانبي (لا شريط علوي في التطبيق).
  *  - z-40 تحت النوافذ المنبثقة (z-[9999]) وتحت الإشعارات اللحظية (Toast)، فلا يحجبها ولا يتداخل معها.
  *  - الجرس يفتح «مركز الإشعارات» (NotificationsCenter)، والشارة مربوطة بـunreadStore (يغذّيه RealtimeNotifier لحظياً)
  *    ويُزامنها الخادم عبر /api/notifications بعد كل تحميل أو تعليم أو حذف.
@@ -9,7 +10,7 @@
  *  - الأيقونة نجمة رباعية عامة بألوان المنصة (ليست شعار Google الرسمي).
  */
 
-import { Bell } from "lucide-react";
+import { Bell, Menu } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import NotificationsCenter, { useNotificationFeed } from "@/components/NotificationsCenter";
@@ -43,7 +44,7 @@ function useExamActive(): boolean {
   return useSyncExternalStore(subscribeExam, isExamActive, () => false);
 }
 
-export default function FloatingWidgets({ suppressed = false }: { suppressed?: boolean }) {
+export default function FloatingWidgets({ suppressed = false, onOpenMenu }: { suppressed?: boolean; /** يُمرَّر على الهاتف داخل مساحة العمل فقط؛ يظهر معه زر القائمة. */ onOpenMenu?: () => void }) {
   const { user } = useSession();
   const role = user?.role ?? null;
   const hasFeed = role === "student" || isTeacherRole(role);
@@ -74,6 +75,18 @@ export default function FloatingWidgets({ suppressed = false }: { suppressed?: b
   return (
     <>
       <div className="fixed bottom-5 left-5 z-40 flex items-center gap-1.5 rounded-full border border-ink-200/80 bg-white/90 p-1.5 shadow-lift backdrop-blur-md print:hidden" data-testid="floating-widgets" dir="ltr">
+        {onOpenMenu ? (
+          <button
+            type="button"
+            onClick={onOpenMenu}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-ink-200 bg-white text-ink-800 transition hover:bg-brand-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 md:hidden"
+            aria-label="فتح القائمة"
+            title="القائمة"
+            data-testid="widget-menu"
+          >
+            <Menu className="h-5 w-5" aria-hidden />
+          </button>
+        ) : null}
         {exam ? null : (
           <a
             href={GEMINI_URL}

@@ -350,7 +350,8 @@ async function main(): Promise<void> {
     check("كوكي الإقلاع لا يحمل الجلسة ولا أي سر", !bootLine.includes(decodeURIComponent(sessionLine.split(";")[0]!.split("=")[1] ?? "-")));
     check("الحارس مفعّل افتراضياً، ويُعطَّل بـ off فقط", tabGuard.tabGuardEnabled({}) && tabGuard.tabGuardEnabled({ EDUMASTER_TAB_GUARD: "on" }) && !tabGuard.tabGuardEnabled({ EDUMASTER_TAB_GUARD: "off" }));
     check("صفحة المسح (QR) مستثناة من التحويل، والصفحات الداخلية ليست كذلك", tabGuard.isTabGuardExempt("/student/attend") && tabGuard.isTabGuardExempt("/login") && !tabGuard.isTabGuardExempt("/student") && !tabGuard.isTabGuardExempt("/teacher") && !tabGuard.isTabGuardExempt("/student/attendance-x"));
-    check("رابط التبويب الجديد يحمل السبب والوجهة المشفَّرة", tabGuard.loginUrlForNewTab("/teacher", "?tab=plans") === "/login?reason=new-tab&next=%2Fteacher%3Ftab%3Dplans");
+    check("رابط التبويب الجديد يحمل السبب فقط: لا آخر مجموعة/تبويب في next", tabGuard.loginUrlForNewTab("/teacher", "?tab=plans") === "/login?reason=new-tab" && tabGuard.loginUrlForNewTab("/student", "?g=sec-ds-1&tab=polls") === "/login?reason=new-tab", [tabGuard.loginUrlForNewTab("/teacher", "?tab=plans"), tabGuard.loginUrlForNewTab("/student", "?g=sec-ds-1&tab=polls")]);
+    check("روابط الغرض (QR الحضور) تبقى في next بعد الدخول", tabGuard.loginUrlForNewTab("/student/attend", "?s=a1&t=b2") === "/login?reason=new-tab&next=%2Fstudent%2Fattend%3Fs%3Da1%26t%3Db2", tabGuard.loginUrlForNewTab("/student/attend", "?s=a1&t=b2"));
     process.env.EDUMASTER_TAB_GUARD = "off";
     counter += 1;
     const offReply = await demoRoute.POST(new NextRequest("http://localhost:3000/api/auth/demo", { method: "POST", headers: { host: "localhost:3000", origin: "http://localhost:3000", "content-type": "application/json", "x-forwarded-for": `10.6.${counter & 255}.1` }, body: JSON.stringify({ accountId: "usr-demo-layan" }) }));

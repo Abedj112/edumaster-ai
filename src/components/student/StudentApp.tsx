@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CardGrid, EmptyState, SectionTitle, ToneCard, toneAt, type Tone } from "@/components/cards";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import GroupHeader, { useGroupById } from "@/components/hub/GroupHeader";
-import { SidebarToggleOnDark } from "@/components/ShellContext";
 import StudentHub from "@/components/hub/StudentHub";
 import GroupsBar, { type JoinNotice } from "@/components/student/GroupsBar";
 import { MasteryBar, StatusChip } from "@/components/student/parts";
@@ -233,12 +232,11 @@ function StudentWorkspace({
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      {/* الشريطان الأخضران مثبّتان في أعلى الصفحة (محاذاة مستوى التنقل العلوي) ولا شريط أبيض فوقهما. */}
+      {/* الشريطان الأخضران مثبّتان في أعلى الصفحة ولا شريط أبيض فوقهما؛ التنقل من القائمة الجانبية فقط. */}
       <div className="sticky top-0 z-30 -mx-2 space-y-2 bg-[#fbf6ec] px-2 pb-2 pt-2 sm:-mx-3 sm:px-3" data-testid="pinned-bars">
         {groupId ? <GroupHeader groupId={groupId} hubHref="/student" pinned /> : null}
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-3xl border-2 border-brand-900/50 bg-gradient-to-l from-brand-500 via-brand-700 to-brand-900 px-4 py-3 text-white shadow-lift" data-testid="student-identity">
           <div className="flex min-w-0 items-center gap-3">
-            {groupId ? null : <SidebarToggleOnDark />}
             <div className="min-w-0">
               <h1 className="truncate text-lg font-extrabold text-white sm:text-xl">أهلاً {user?.displayName}</h1>
               <p className="ltr truncate text-xs text-white/80">{user?.studentNumber || user?.email}</p>

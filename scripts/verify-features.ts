@@ -108,8 +108,7 @@ async function main(): Promise<void> {
   const newGroup = created.json.group as { id: string; courseName: string; courseCode: string; inviteCode: string } | undefined;
   check("تُحفظ وتُعاد مُنظَّفة (الرقم بحروف كبيرة وكود الانضمام يبدأ به)", newGroup?.courseName === "هياكل بيانات متقدمة" && newGroup?.courseCode === "CS 3301" && /^CS3301-/.test(newGroup?.inviteCode ?? ""), newGroup);
   const noName = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseId: course.id, name: "x", courseCode: "CS1" } });
-  const noCode = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseId: course.id, name: "x", courseName: "اسم" } });
-  check("غياب اسم المساق أو رقمه ⇒ 400", noName.status === 400 && noCode.status === 400, [noName.status, noCode.status]);
+  check("غياب اسم المساق ⇒ 400 (رقم المساق يُولَّد تلقائياً فغيابه مقبول، ويُفحص في verify:navigation)", noName.status === 400, noName.status);
   const detail = await call(groupRoute.GET, "GET", `/api/groups/${newGroup!.id}`, { cookie: sami, context: ctx(newGroup!.id) });
   check("تفاصيل المجموعة للمدرس تعرض اسم ورقم المساق", detail.json.group.courseName === "هياكل بيانات متقدمة" && /^CS/.test(detail.json.group.courseCode));
   await storage.updateDatabase((draft) => {

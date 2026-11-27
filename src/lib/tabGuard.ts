@@ -10,6 +10,8 @@
  * هذا يمنع فتح الصفحات بالروابط المنسوخة، ولا يحل محل فحص الجلسة على الخادم (يبقى إلزامياً في كل API وصفحة).
  */
 
+import { loginUrl } from "@/lib/loginLanding";
+
 export const TAB_MARKER_KEY = "edumaster.tab";
 export const BOOT_COOKIE = "edumaster_boot";
 export const BOOT_COOKIE_MAX_AGE_S = 120;
@@ -27,7 +29,10 @@ export function tabGuardEnabled(env: Record<string, string | undefined> = proces
   return (env.EDUMASTER_TAB_GUARD ?? "on").trim().toLowerCase() !== "off";
 }
 
+/**
+ * رابط الدخول لتبويب جديد: السبب فقط، بلا آخر مجموعة/تبويب (الدخول يفتح «كل المجموعات» دائماً).
+ * يحمل `next` فقط لروابط الغرض (انظر loginLanding.ts).
+ */
 export function loginUrlForNewTab(pathname: string, search = ""): string {
-  const next = `${pathname}${search}`;
-  return `/login?reason=${NEW_TAB_REASON}&next=${encodeURIComponent(next)}`;
+  return loginUrl(`${pathname}${search}`, { reason: NEW_TAB_REASON });
 }

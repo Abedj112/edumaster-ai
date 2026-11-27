@@ -9,6 +9,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { findSectionByCode } from "@/lib/groups";
 import { OAUTH_NONCE_COOKIE, buildGoogleAuthUrl, createLoginState, googleLoginConfigured, safeNextPath } from "@/lib/googleAuth";
 import { clientKey } from "@/lib/http";
+import { purposeLink } from "@/lib/loginLanding";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { getDatabase } from "@/lib/db/storage";
 
@@ -32,7 +33,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const params = request.nextUrl.searchParams;
   const invite = params.get("code")?.trim() || null;
-  const next = safeNextPath(params.get("next"));
+  /* الدخول يفتح «كل المجموعات» دائماً: لا يُحمَّل في الحالة إلا رابط غرض (QR الحضور، دعوة الانضمام). */
+  const next = purposeLink(safeNextPath(params.get("next")));
 
   if (invite) {
     const db = await getDatabase();

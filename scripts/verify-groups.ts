@@ -295,10 +295,10 @@ async function main(): Promise<void> {
   check("بلا مساق ⇒ 400 · مساق غير موجود ⇒ 403", noCourse.status === 400 && badCourse.status === 403);
   check("اسم طويل أو يحوي وسوماً أو سعة خارج الحد ⇒ 400", badName.status === 400 && htmlName.status === 400 && badCap.status === 400);
   const noCourseName = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: doctorCookie, body: { courseId, courseCode: "CS1" } });
-  const noCourseCode = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: doctorCookie, body: { courseId, courseName: "مساق" } });
   const htmlCourse = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: doctorCookie, body: { courseId, courseName: "<b>x</b>", courseCode: "CS1" } });
   const weirdCode = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: doctorCookie, body: { courseId, courseName: "مساق", courseCode: "CS#1;" } });
-  check("اسم المساق أو رقمه مفقود ⇒ 400 · رموز HTML أو رقم غير صالح ⇒ 400", noCourseName.status === 400 && noCourseCode.status === 400 && htmlCourse.status === 400 && weirdCode.status === 400);
+  /* رقم المساق صار يُولَّد تلقائياً (CRS-NNNN) فغيابه ليس خطأ (يُفحص في verify:navigation)؛ اسم المساق يبقى مطلوباً. */
+  check("اسم المساق مفقود ⇒ 400 · رموز HTML أو رقم يدوي غير صالح ⇒ 400", noCourseName.status === 400 && htmlCourse.status === 400 && weirdCode.status === 400);
   check("اسم المساق ورقمه اليدويان محفوظان منظَّفين (مسافات + أرقام عربية ⇒ لاتينية + أحرف كبيرة)", newSection?.courseName === "هياكل البيانات (يدوي)" && newSection?.courseCode === "CS-201", [newSection?.courseName, newSection?.courseCode]);
   check("رمز الشعبة وكود الانضمام يبدآن برمز المساق اليدوي", (newSection?.code ?? "").startsWith("CS-201-G") && group.inviteCode.startsWith("CS201-"), [newSection?.code, group.inviteCode]);
   check("عرض المجموعة يحمل اسم المساق ورقمه اليدويين", created.json.group.courseCode === "CS-201" && created.json.group.courseName === "هياكل البيانات (يدوي)");
@@ -415,7 +415,9 @@ async function main(): Promise<void> {
   const existingJoin = await googleLogin({ sub: "g-zed", email: "zed@gmail.com", name: "زيد علي" }, { invite: regen.json.group.inviteCode });
   check("طالب موجود يدخل برابط دعوة مجموعته ⇒ already", /joined=already/.test(existingJoin.callback.location ?? ""), existingJoin.callback.location);
   const withNext = await googleLogin({ sub: "g-zed", email: "zed@gmail.com", name: "زيد علي" }, { next: "/knowledge-map" });
-  check("next داخلي يُحترم بعد الدخول", withNext.callback.location === "/knowledge-map", withNext.callback.location);
+  check("الدخول يفتح «كل المجموعات» دائماً: next لآخر صفحة لا يُستعاد", withNext.callback.location === "/student", withNext.callback.location);
+  const withDeepNext = await googleLogin({ sub: "g-zed", email: "zed@gmail.com", name: "زيد علي" }, { next: "/student?g=sec-x&tab=polls" });
+  check("آخر مجموعة وتبويب (?g=&tab=) لا يُستعادان بعد الدخول", withDeepNext.callback.location === "/student", withDeepNext.callback.location);
 
   /* تحديد المعدل */
   let limited = 0;

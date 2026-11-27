@@ -3,9 +3,10 @@
  *   المدرس      → مجموعاته مع أكواد الانضمام + المساقات التي يحق له إنشاء مجموعة فيها.
  *   الطالب      → المجموعات المنضم إليها (بلا أكواد).
  *   ضمان الجودة → كل المجموعات للقراءة (بلا أكواد).
- * POST /api/groups  { courseName, courseCode, name?, capacity?, courseId? }  (المدرس فقط) → ينشئ مجموعة ويولّد كود انضمام.
- *   courseName/courseCode: اسم المساق ورقمه كما يكتبهما المدرس؛ يُنشأ المساق تلقائياً (أو يُعاد استعمال مساق بالرمز نفسه في قسمه).
- *   courseId اختياري للتوافق (مساق موجود).
+ * POST /api/groups  { courseName, name?, capacity?, courseId? }  (المدرس فقط) → ينشئ مجموعة ويولّد كود انضمام.
+ *   courseName: اسم المساق كما يكتبه المدرس. رقم المساق (course.code) يُولَّد تلقائياً بصيغة CRS-NNNN فريدة، ويُعاد في
+ *   استجابة المجموعة (courseCode). إن وُجد في قسمه مساق بالاسم نفسه يُعاد استعماله (مجموعة ثانية لنفس المساق) فيبقى رمزه.
+ *   courseCode اختياري ولا تُرسله الواجهة (يُقبل لعملاء الـ API القدامى فقط). courseId اختياري (مساق موجود).
  */
 
 import { groupCreateBody } from "@/lib/schemas";
@@ -73,7 +74,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const courseName = cleanCourseName(body.value.courseName);
     const courseCode = cleanCourseCode(body.value.courseCode);
     if (!courseName) return fail(400, "اكتب اسم المساق");
-    if (!courseCode) return fail(400, "اكتب رقم المساق أو رمزه");
     const { value, revision } = await guardedUpdate((draft) => structuredClone(createGroup(draft, teacherId, { ...(courseId ? { courseId } : {}), name, capacity, courseName, courseCode })));
     const fresh = await getDatabase();
     return json({ ok: true, revision, group: buildGroupViews(fresh, [value], true)[0] }, 201);

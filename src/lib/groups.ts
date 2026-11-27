@@ -68,15 +68,46 @@ export function creatableCourses(db: EduMasterDatabase, teacher: Teacher | undef
 export const COURSE_NAME_MAX = 80;
 export const COURSE_CODE_MAX = 20;
 
+/** بادئة رمز المساق المولَّد تلقائياً وأول رقم في التسلسل (CRS-1001، CRS-1002…). */
+export const COURSE_CODE_PREFIX = "CRS";
+export const COURSE_CODE_FIRST = 1001;
+const GENERATED_COURSE_CODE = /^CRS-(\d{1,9})$/;
+
 export interface CreateGroupInput {
-  /** اختياري: مساق موجود. وإلا يُنشأ المساق من courseName/courseCode. */
+  /** اختياري: مساق موجود. وإلا يُنشأ المساق من courseName (ويُولَّد رمزه تلقائياً). */
   courseId?: string;
   name?: string;
   capacity?: number;
-  /** اسم المساق كما يكتبه المدرس يدوياً (يُعرض للمدرس والطلبة). */
+  /** اسم المساق كما يكتبه المدرس (يُعرض للمدرس والطلبة). */
   courseName?: string;
-  /** رقم/رمز المساق كما يكتبه المدرس يدوياً. */
+  /**
+   * اختياري ولا تُرسله الواجهة: رمز المساق يُولَّد تلقائياً بصيغة `CRS-NNNN` عند غيابه.
+   * يبقى مقبولاً هنا لعملاء الـ API القدامى فقط، وإن وُجد يمرّ بالتنظيف نفسه.
+   */
   courseCode?: string;
+}
+
+/**
+ * الرمز التالي في تسلسل `CRS-NNNN`: أكبر رقم مستعمل في رموز المساقات ورموز الشعب المعروضة (بما فيها المحذوفة منطقياً
+ * حتى لا يُعاد رمز استُعمل من قبل) + 1، ولا يقل عن 1001. التوليد يتم داخل `guardedUpdate`: عند تزاحم كاتبَين تُعاد المحاولة
+ * على نسخة أحدث فيحصل كلٌّ على رمز مختلف.
+ */
+export function generateCourseCode(db: Pick<EduMasterDatabase, "courses" | "sections">): string {
+  let highest = COURSE_CODE_FIRST - 1;
+  const consider = (code: string | undefined): void => {
+    const match = GENERATED_COURSE_CODE.exec((code ?? "").trim().toUpperCase());
+    if (!match) return;
+    const value = Number(match[1]);
+    if (Number.isSafeInteger(value) && value > highest) highest = value;
+  };
+  for (const course of db.courses) consider(course.code);
+  for (const section of db.sections) consider(section.courseCode);
+  return `${COURSE_CODE_PREFIX}-${highest + 1}`;
+}
+
+/** مفتاح مقارنة اسم المساق (يتجاهل المسافات المتكررة وحالة الأحرف اللاتينية). */
+function courseNameKey(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 /** اسم المساق اليدوي: نص عادي 2–80 حرفاً بلا رموز HTML. `undefined`/"" ⇒ غير مُدخَل. */
@@ -127,8 +158,9 @@ function courseKey(code: string): string {
 }
 
 /**
- * يجد مساق المدرس برمزه المكتوب أو ينشئه: لا توجد مساقات جاهزة في المنصة، فكل مساق يولد من اسم ورقم يكتبهما المدرس.
- * إن كتب المدرس رمز مساق موجوداً في قسمه (مثلاً مجموعة ثانية لنفس المساق) يُعاد استعماله بدل إنشاء مكرّر.
+ * يجد مساق المدرس أو ينشئه: لا توجد مساقات جاهزة في المنصة، فكل مساق يولد من اسم يكتبه المدرس، ورمزه يُولَّد تلقائياً (CRS-NNNN).
+ * إن كتب المدرس اسم مساق موجود في قسمه (مثلاً مجموعة ثانية لنفس المساق) يُعاد استعماله بدل إنشاء مكرّر،
+ * وكذلك إن أرسل عميل قديم رمزاً يدوياً لمساق موجود.
  */
 function resolveOrCreateCourse(draft: EduMasterDatabase, teacher: Teacher, input: CreateGroupInput, now: Date): Course {
   if (input.courseId) {
@@ -136,15 +168,18 @@ function resolveOrCreateCourse(draft: EduMasterDatabase, teacher: Teacher, input
     if (!course) throw new ApiError("لا يمكنك إنشاء مجموعة في هذا المساق", 403);
     return course;
   }
-  if (!input.courseName || !input.courseCode) throw new ApiError("اكتب اسم المساق ورقمه لإنشاء المجموعة", 400);
-  const key = courseKey(input.courseCode);
-  const existing = creatableCourses(draft, teacher).find((item) => courseKey(item.code) === key);
+  if (!input.courseName) throw new ApiError("اكتب اسم المساق لإنشاء المجموعة", 400);
+  const creatable = creatableCourses(draft, teacher);
+  const manualKey = input.courseCode ? courseKey(input.courseCode) : null;
+  const nameKey = courseNameKey(input.courseName);
+  const existing = manualKey ? creatable.find((item) => courseKey(item.code) === manualKey) : creatable.find((item) => courseNameKey(item.name) === nameKey);
   if (existing) return existing;
-  const taken = draft.courses.find((item) => courseKey(item.code) === key);
+  const generated = generateCourseCode(draft);
+  const taken = manualKey ? draft.courses.find((item) => courseKey(item.code) === manualKey) : undefined;
   const courseId = `crs-${randomBytes(5).toString("hex")}`;
   const course: Course = {
     id: courseId,
-    code: input.courseCode,
+    code: input.courseCode ?? generated,
     name: input.courseName,
     nameEn: "",
     description: "",
@@ -162,6 +197,11 @@ function resolveOrCreateCourse(draft: EduMasterDatabase, teacher: Teacher, input
   return course;
 }
 
+/** رقم المساق الذي يُعرض ويُخزَّن في الشعبة: المكتوب يدوياً (عملاء قدامى) وإلا رمز المساق نفسه. */
+function shownCourseCode(input: CreateGroupInput, course: Course): string {
+  return input.courseCode ?? course.code;
+}
+
 /** ينشئ مجموعة (شعبة) جديدة لمدرس، وينشئ مساقها إن لم يكن موجوداً. */
 export function createGroup(draft: EduMasterDatabase, teacherId: ID, input: CreateGroupInput, now: Date = new Date()): Section {
   const teacher = draft.teachers.find((item) => item.id === teacherId);
@@ -169,8 +209,8 @@ export function createGroup(draft: EduMasterDatabase, teacherId: ID, input: Crea
   const course = resolveOrCreateCourse(draft, teacher, input, now);
 
   const sameCourse = draft.sections.filter((section) => section.courseId === course.id);
-  /* رمز المساق المكتوب يدوياً يسبق رمز المنهج في رمز الشعبة وكود الانضمام. */
-  const shownCode = input.courseCode ?? course.code;
+  /* رمز المساق (المولَّد تلقائياً، أو اليدوي لعملاء الـ API القدامى) هو أساس رمز الشعبة وكود الانضمام. */
+  const shownCode = shownCourseCode(input, course);
   let ordinal = sameCourse.length + 1;
   const codes = new Set(draft.sections.map((section) => section.code));
   while (codes.has(`${shownCode}-G${ordinal}`)) ordinal += 1;
@@ -182,7 +222,7 @@ export function createGroup(draft: EduMasterDatabase, teacherId: ID, input: Crea
     groupCode: generateGroupCode(draft, { code: shownCode }),
     name: input.name,
     ...(input.courseName ? { courseName: input.courseName } : {}),
-    ...(input.courseCode ? { courseCode: input.courseCode } : {}),
+    courseCode: shownCode,
     inviteEnabled: true,
     teacherId: teacher.id,
     term: sameCourse[0]?.term ?? course.term,

@@ -61,9 +61,8 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
   const toast = useToast();
   const [data, setData] = useState<GroupsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** اسم المساق ورقمه كما يكتبهما المدرس. */
+  /** اسم المساق كما يكتبه المدرس (رقم المساق يُولَّد تلقائياً في الخادم: CRS-NNNN). */
   const [courseName, setCourseName] = useState("");
-  const [courseCode, setCourseCode] = useState("");
   const [name, setName] = useState("");
   const [capacity, setCapacity] = useState("100");
   const [creating, setCreating] = useState(false);
@@ -74,7 +73,6 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editCourseName, setEditCourseName] = useState("");
-  const [editCourseCode, setEditCourseCode] = useState("");
   const [membersFor, setMembersFor] = useState<GroupView | null>(null);
   const [coverFor, setCoverFor] = useState<GroupView | null>(null);
   const [archiveFor, setArchiveFor] = useState<GroupView | null>(null);
@@ -109,18 +107,17 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
       const response = await apiFetch("/api/groups", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ courseName: courseName.trim(), courseCode: courseCode.trim(), name: name.trim() || undefined, capacity: Number(capacity) || undefined }),
+        body: JSON.stringify({ courseName: courseName.trim(), name: name.trim() || undefined, capacity: Number(capacity) || undefined }),
       });
       const result = await readResult<{ group: GroupView }>(response);
       if (!result.ok || !result.data) {
         toast.error(result.error ?? "تعذّر إنشاء المجموعة");
         return;
       }
-      toast.success(`تم إنشاء المجموعة. الكود: ${result.data.group.inviteCode ?? ""}`);
+      toast.success(`تم إنشاء المجموعة. رقم المساق ${result.data.group.courseCode} · كود الانضمام: ${result.data.group.inviteCode ?? ""}`);
       setJustCreated(result.data.group.id);
       setName("");
       setCourseName("");
-      setCourseCode("");
       invalidateGroups();
       await load();
       await onChanged();
@@ -184,16 +181,15 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
       return;
     }
     const nextCourseName = editCourseName.trim();
-    const nextCourseCode = editCourseCode.trim();
-    if (!nextCourseName || !nextCourseCode) {
-      toast.error("اسم المساق ورقمه مطلوبان");
+    if (!nextCourseName) {
+      toast.error("اسم المساق مطلوب");
       return;
     }
-    if (next === group.name && nextCourseName === group.courseName && nextCourseCode === group.courseCode) {
+    if (next === group.name && nextCourseName === group.courseName) {
       setEditingId(null);
       return;
     }
-    const updated = await patch(group, { action: "update", name: next, courseName: nextCourseName, courseCode: nextCourseCode }, "تم حفظ تعديلات المجموعة");
+    const updated = await patch(group, { action: "update", name: next, courseName: nextCourseName }, "تم حفظ تعديلات المجموعة");
     if (updated) setEditingId(null);
   };
 
@@ -232,7 +228,7 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
           <h2 id="create-group-title" className="flex items-center gap-2.5 text-base font-extrabold text-ink-900">
             <IconTile icon={Plus} tone="sky" size="sm" /> مجموعة جديدة
           </h2>
-          <p className="mt-1 text-sm text-ink-600">اكتب اسم المساق ورقمه، ثم أنشئ المجموعة وأرسل الكود لطلابك. ينضمون بأنفسهم.</p>
+          <p className="mt-1 text-sm text-ink-600">اكتب اسم المساق، ثم أنشئ المجموعة وأرسل الكود لطلابك. رقم المساق يُولَّد تلقائياً، وينضم الطلاب بأنفسهم.</p>
           {canCreate ? (
             <form
               className="mt-4 grid gap-3 sm:grid-cols-2"
@@ -244,9 +240,11 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
               <Field label="اسم المساق">
                 <input value={courseName} onChange={(event) => setCourseName(event.target.value)} className={INPUT_CLASS} placeholder="مثال: هياكل البيانات والخوارزميات" maxLength={80} required data-testid="course-name-input" />
               </Field>
-              <Field label="رقم المساق / رمزه">
-                <input value={courseCode} onChange={(event) => setCourseCode(event.target.value)} className={`${INPUT_CLASS} ltr`} placeholder="مثال: CS201" maxLength={20} required data-testid="course-code-input" />
-              </Field>
+              <p className="flex items-center gap-2 self-end rounded-xl border border-dashed border-ink-300 bg-ink-50 px-3 py-2.5 text-xs text-ink-600" data-testid="course-code-auto">
+                <span className="font-semibold text-ink-700">رقم المساق</span>
+                <span className="ltr rounded-md bg-white px-1.5 py-0.5 font-mono font-bold text-ink-500 ring-1 ring-ink-200">CRS-####</span>
+                يُولَّد تلقائياً عند الإنشاء.
+              </p>
               <Field label="اسم المجموعة (اختياري)">
                 <input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} className={INPUT_CLASS} placeholder="مثال: شعبة الأحد صباحاً" maxLength={60} />
               </Field>
@@ -254,7 +252,7 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
                 <input type="number" min={1} max={500} value={capacity} onChange={(event) => setCapacity(event.target.value)} className={`${INPUT_CLASS} ltr`} />
               </Field>
               <div className="sm:col-span-2">
-                <Button type="submit" tone="primary" busy={creating} disabled={!courseName.trim() || !courseCode.trim()}>
+                <Button type="submit" tone="primary" busy={creating} disabled={!courseName.trim()}>
                   إنشاء المجموعة وتوليد الكود
                 </Button>
               </div>
@@ -300,9 +298,11 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
                             void saveName(group);
                           }}
                         >
-                          <input value={editName} onChange={(event) => setEditName(event.target.value)} className={`${INPUT_CLASS} py-1.5`} maxLength={60} autoFocus aria-label="اسم المجموعة" onKeyDown={(event) => event.key === "Escape" && setEditingId(null)} />
-                          <input value={editCourseName} onChange={(event) => setEditCourseName(event.target.value)} className={`${INPUT_CLASS} py-1.5`} maxLength={80} aria-label="اسم المساق" placeholder="اسم المساق" />
-                          <input value={editCourseCode} onChange={(event) => setEditCourseCode(event.target.value)} className={`${INPUT_CLASS} ltr py-1.5`} maxLength={20} aria-label="رقم المساق" placeholder="رقم المساق" />
+                          <input value={editCourseName} onChange={(event) => setEditCourseName(event.target.value)} className={`${INPUT_CLASS} py-1.5`} maxLength={80} autoFocus aria-label="اسم المساق" placeholder="اسم المساق" onKeyDown={(event) => event.key === "Escape" && setEditingId(null)} />
+                          <input value={editName} onChange={(event) => setEditName(event.target.value)} className={`${INPUT_CLASS} py-1.5`} maxLength={60} aria-label="اسم المجموعة" placeholder="اسم المجموعة" onKeyDown={(event) => event.key === "Escape" && setEditingId(null)} />
+                          <span className="ltr flex items-center justify-center rounded-lg bg-ink-100 px-2 font-mono text-xs font-bold text-ink-600" title="رقم المساق يُولَّد تلقائياً ولا يُعدَّل" aria-label={`رقم المساق ${group.courseCode} (للقراءة فقط)`} data-testid="edit-course-code-readonly">
+                            {group.courseCode}
+                          </span>
                           <span className="flex gap-1.5">
                             <Button type="submit" small tone="success" busy={busy} aria-label="حفظ">
                               <Check className="h-4 w-4" aria-hidden />
@@ -314,9 +314,10 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
                         </form>
                       ) : (
                         <>
-                          <h3 className="truncate text-base font-extrabold text-ink-900">{group.name}</h3>
-                          <p className="truncate text-sm text-ink-600">
-                            <span className="ltr inline-block font-semibold">{group.courseCode}</span> — {group.courseName}
+                          <h3 className="truncate text-base font-extrabold text-ink-900" data-testid="group-course-title">{group.courseName || group.courseCode}</h3>
+                          <p className="truncate text-sm font-bold text-brand-800" data-testid="group-name-line">{group.name}</p>
+                          <p className="truncate text-xs text-ink-500">
+                            <span className="ltr inline-block font-semibold">{group.courseCode}</span>
                             {readOnly ? ` · ${group.teacherName}` : ""}
                           </p>
                         </>
@@ -356,7 +357,7 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
                           label={`مزيد من خيارات ${group.name}`}
                           triggerTestId={`group-menu-${group.id}`}
                           items={[
-                            { key: "edit", label: "تعديل الاسم والمساق", icon: Pencil, testId: `menu-edit-${group.id}`, onSelect: () => { setEditingId(group.id); setEditName(group.name); setEditCourseName(group.courseName); setEditCourseCode(group.courseCode); } },
+                            { key: "edit", label: "تعديل الاسم والمساق", icon: Pencil, testId: `menu-edit-${group.id}`, onSelect: () => { setEditingId(group.id); setEditName(group.name); setEditCourseName(group.courseName); } },
                             ...(group.inviteCode
                               ? [
                                   { key: "copy-code", label: "نسخ كود الانضمام", icon: Copy, testId: `menu-copy-code-${group.id}`, onSelect: () => void copy(`code:${group.id}`, group.inviteCode ?? "", `تم نسخ الكود ${group.inviteCode ?? ""}`) },
@@ -392,9 +393,10 @@ export default function GroupsPanel({ readOnly, onChanged }: { readOnly: boolean
               <li key={group.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4" data-testid={`archived-${group.id}`}>
                 <IconTile icon={Archive} tone="slate" size="md" />
                 <div className="min-w-0 flex-1 basis-56">
-                  <h3 className="truncate text-base font-bold text-ink-800">{group.name}</h3>
-                  <p className="truncate text-sm text-ink-500">
-                    <span className="ltr inline-block">{group.courseCode}</span> — {group.courseName} · أُرشفت {archivedOn(group.archivedAt)}
+                  <h3 className="truncate text-base font-bold text-ink-800">{group.courseName || group.courseCode}</h3>
+                  <p className="truncate text-sm font-semibold text-ink-700">{group.name}</p>
+                  <p className="truncate text-xs text-ink-500">
+                    <span className="ltr inline-block">{group.courseCode}</span> · أُرشفت {archivedOn(group.archivedAt)}
                   </p>
                 </div>
                 <p className="flex items-center gap-1.5 text-sm text-ink-600">

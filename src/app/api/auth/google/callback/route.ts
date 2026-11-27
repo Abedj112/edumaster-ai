@@ -8,6 +8,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { setSessionCookie } from "@/lib/auth";
 import { ROLE_HOME } from "@/lib/demoAccounts";
+import { landingPathFor } from "@/lib/loginLanding";
 import {
   GoogleAuthError,
   OAUTH_NONCE_COOKIE,
@@ -38,12 +39,13 @@ function clearNonce(response: NextResponse): NextResponse {
   return response;
 }
 
+/** الوجهة بعد الدخول: «كل المجموعات» دائماً، إلا رابط غرض (QR الحضور، دعوة الانضمام) يخص دور المستخدم. */
 function destination(result: GoogleSignInResult, next: string | null): string {
   const home = ROLE_HOME[result.user.role];
-  const base = next ?? home;
+  const base = landingPathFor(result.user.role, next);
   if (result.user.role !== "student" || !result.join) return base;
   const query = new URLSearchParams(result.join.ok ? { joined: result.join.alreadyMember ? "already" : "1", group: result.join.groupName } : { joinError: result.join.code });
-  const target = next && next.startsWith("/student") ? next : home;
+  const target = base.startsWith("/student") && !base.startsWith("/student/attend") ? base : home;
   return `${target}${target.includes("?") ? "&" : "?"}${query.toString()}`;
 }
 

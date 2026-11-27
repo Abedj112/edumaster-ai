@@ -1,0 +1,230 @@
+/**
+ * فحص تعديلات التنقل والمساقات:
+ *  1) الدخول يفتح «كل المجموعات» دائماً: لا استعادة لآخر مسار/مجموعة/تبويب (landingPathFor / purposeLink / loginUrl / مسار بدء Google)،
+ *     مع بقاء روابط الغرض (QR الحضور، دعوة الانضمام) وتنظيف مفاتيح التنقل المحفوظة في المتصفح دون المساس بالتفضيلات.
+ *  2) رقم المساق (course.code) يُولَّد تلقائياً بصيغة CRS-NNNN فريدة ومتسلسلة، عبر POST /api/groups وعبر الدالة مباشرة.
+ *  3) تسلسل العناوين: اسم المساق عنوان رئيسي وتحته اسم المجموعة (بنية الملفات)، وغياب الشريط العلوي «كل المجموعات».
+ * يستدعي معالجات الـ API مباشرة. التشغيل: npm run verify:navigation
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "edumaster-navigation-"));
+process.env.EDUMASTER_DATA_DIR = dataDir;
+process.env.EDUMASTER_SEED = "demo";
+process.env.EDUMASTER_SESSION_SECRET = "verify-navigation-secret-0123456789abcdef";
+process.env.EDUMASTER_DEMO_MODE = "true";
+process.env.GOOGLE_CLIENT_ID = "test-client-id.apps.googleusercontent.com";
+process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
+delete process.env.EDUMASTER_STORAGE;
+delete process.env.EDUMASTER_ADMIN_TOKEN;
+
+let passed = 0;
+let failed = 0;
+function check(name: string, condition: boolean, detail?: unknown): void {
+  if (condition) {
+    passed += 1;
+    console.log(`  ✓ ${name}`);
+  } else {
+    failed += 1;
+    console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
+  }
+}
+function section(title: string): void {
+  console.log(`\n${title}`);
+}
+
+/** تخزين وهمي بواجهة Storage لفحص تنظيف مفاتيح التنقل. */
+class MemoryStorage {
+  private readonly map = new Map<string, string>();
+  get length(): number {
+    return this.map.size;
+  }
+  key(index: number): string | null {
+    return Array.from(this.map.keys())[index] ?? null;
+  }
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+  keys(): string[] {
+    return Array.from(this.map.keys()).sort();
+  }
+}
+
+async function main(): Promise<void> {
+  const { NextRequest } = await import("next/server");
+  const auth = await import("../src/lib/auth");
+  const storage = await import("../src/lib/db/storage");
+  const groupsLib = await import("../src/lib/groups");
+  const landing = await import("../src/lib/loginLanding");
+  const navState = await import("../src/lib/navState");
+  const tabGuard = await import("../src/lib/tabGuard");
+  const googleAuth = await import("../src/lib/googleAuth");
+  const integrity = await import("../src/lib/integrity");
+  const demoRoute = await import("../src/app/api/auth/demo/route");
+  const groupsRoute = await import("../src/app/api/groups/route");
+  const joinRoute = await import("../src/app/api/groups/join/route");
+  const googleStart = await import("../src/app/api/auth/google/route");
+
+  let counter = 0;
+  async function call(handler: unknown, method: string, url: string, options: { body?: unknown; cookie?: string | null } = {}): Promise<{ status: number; json: Record<string, any>; cookie: string | null; location: string | null; setCookies: string[] }> {
+    counter += 1;
+    const headers: Record<string, string> = { host: "localhost:3000", "x-forwarded-for": `10.9.${(counter >> 8) & 255}.${counter & 255}` };
+    if (options.body !== undefined) headers["content-type"] = "application/json";
+    if (method !== "GET") headers.origin = "http://localhost:3000";
+    if (options.cookie) headers.cookie = `${auth.SESSION_COOKIE}=${options.cookie}`;
+    const request = new NextRequest(`http://localhost:3000${url}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
+    const response = await (handler as (r: unknown) => Promise<Response>)(request);
+    let parsed: Record<string, any> = {};
+    try {
+      parsed = JSON.parse(await response.text()) as Record<string, any>;
+    } catch {
+      parsed = {};
+    }
+    const setCookies = response.headers.getSetCookie();
+    const sessionLine = setCookies.find((line) => line.startsWith(`${auth.SESSION_COOKIE}=`));
+    return { status: response.status, json: parsed, cookie: sessionLine ? decodeURIComponent(sessionLine.split(";")[0]!.split("=")[1] ?? "") : null, location: response.headers.get("location"), setCookies };
+  }
+  async function demo(accountId: string): Promise<string> {
+    return (await call(demoRoute.POST, "POST", "/api/auth/demo", { body: { accountId } })).cookie as string;
+  }
+
+  /* ═════ 1) الدخول يفتح «كل المجموعات» دائماً ═════ */
+  section("1) وجهة ما بعد الدخول: كل المجموعات دائماً");
+  const deep = ["/student?g=sec-ds-1&tab=polls", "/student?tab=quiz", "/student?concept=c1&plan=p1", "/knowledge-map", "/qa", "/teacher?tab=plans&g=sec-ds-1", "/teacher?tab=groups", "/teacher"];
+  check("طالب: أي مسار/مجموعة/تبويب محفوظ ⇒ /student", ["/student?g=sec-ds-1&tab=polls", "/student?tab=quiz", "/student?concept=c1&plan=p1", "/knowledge-map", "/teacher?tab=plans"].every((next) => landing.landingPathFor("student", next) === "/student"));
+  check("مدرس: أي مسار/مجموعة/تبويب محفوظ ⇒ /teacher", deep.every((next) => landing.landingPathFor("instructor", next) === "/teacher"));
+  check("رئيس القسم ⇒ /teacher وضمان الجودة ⇒ /qa (الصفحة الرئيسة لدوره)", landing.landingPathFor("dept_head", "/teacher?g=x&tab=students") === "/teacher" && landing.landingPathFor("qa_admin", "/teacher?tab=plans") === "/qa" && landing.landingPathFor("qa_admin", null) === "/qa");
+  check("بلا next ⇒ مركز الدور", landing.landingPathFor("student") === "/student" && landing.landingPathFor("instructor", null) === "/teacher" && landing.landingPathFor("instructor", "") === "/teacher");
+  check("رابط غرض: QR الحضور يبقى للطالب فقط", landing.landingPathFor("student", "/student/attend?s=ses1&t=tok2") === "/student/attend?s=ses1&t=tok2" && landing.landingPathFor("instructor", "/student/attend?s=ses1&t=tok2") === "/teacher");
+  check("رابط غرض: دعوة الانضمام (?code= فقط) تبقى للطالب", landing.landingPathFor("student", "/student?code=CS201-AB12CD") === "/student?code=CS201-AB12CD" && landing.landingPathFor("instructor", "/student?code=CS201-AB12CD") === "/teacher");
+  check("الدعوة مع مجموعة أو تبويب ليست رابط غرض ⇒ المركز", landing.landingPathFor("student", "/student?code=AB12CD&g=sec-1") === "/student" && landing.landingPathFor("student", "/student?code=AB12CD&tab=polls") === "/student" && landing.landingPathFor("student", "/student?code=") === "/student");
+  check("مسار مشابه للغرض لا يُقبل (/student/attendance-x ، /student/attend/x)", landing.purposeLink("/student/attendance-x") === null && landing.purposeLink("/student/attend/x") === null && landing.purposeLink("//evil.example/student/attend") === null && landing.purposeLink("https://evil.example") === null);
+
+  check("loginUrl بلا next أو بآخر مجموعة ⇒ /login نظيف", landing.loginUrl(null) === "/login" && landing.loginUrl("/student?g=sec-1&tab=polls") === "/login" && landing.loginUrl("/teacher?tab=plans") === "/login" && landing.loginUrl("/") === "/login");
+  check("loginUrl لرابط غرض يحمل next مشفَّراً", landing.loginUrl("/student/attend?s=a&t=b") === "/login?next=%2Fstudent%2Fattend%3Fs%3Da%26t%3Db", landing.loginUrl("/student/attend?s=a&t=b"));
+  check("حارس التبويب الجديد: السبب فقط بلا آخر صفحة", tabGuard.loginUrlForNewTab("/student", "?g=sec-ds-1&tab=polls") === "/login?reason=new-tab" && tabGuard.loginUrlForNewTab("/teacher", "") === "/login?reason=new-tab");
+
+  const sami = await demo("usr-demo-sami");
+  const startWith = async (next: string): Promise<{ nx: string | null }> => {
+    const started = await call(googleStart.GET, "GET", `/api/auth/google?next=${encodeURIComponent(next)}`);
+    const state = new URL(started.location ?? "http://invalid").searchParams.get("state") ?? "";
+    const nonceLine = started.setCookies.find((line) => line.startsWith(`${googleAuth.OAUTH_NONCE_COOKIE}=`)) ?? "";
+    const nonce = decodeURIComponent(nonceLine.split(";")[0]!.split("=")[1] ?? "");
+    return { nx: googleAuth.verifyLoginState(state, nonce)?.nx ?? null };
+  };
+  check("بدء Google بآخر مجموعة وتبويب ⇒ الحالة بلا وجهة (nx=null)", (await startWith("/student?g=sec-ds-1&tab=polls")).nx === null && (await startWith("/teacher?tab=plans")).nx === null && (await startWith("/knowledge-map")).nx === null);
+  check("بدء Google برابط الحضور ⇒ الوجهة محفوظة", (await startWith("/student/attend?s=ses1&t=tok2")).nx === "/student/attend?s=ses1&t=tok2");
+  check("بدء Google بدعوة انضمام ⇒ الوجهة محفوظة", (await startWith("/student?code=CS201-AB12CD")).nx === "/student?code=CS201-AB12CD");
+
+  section("1ب) تنظيف حالة التنقل المحفوظة في المتصفح");
+  const keepKeys = ["edumaster.tab", "edumaster.sidebar.collapsed", "edumaster.ai.meta", "edumaster.ai.key", "edumaster-sound", "edumaster.theme"];
+  const navKeys = ["edumaster.last.path", "edumaster.lastGroup", "edumaster.group.selected", "edumaster.nav.tab", "edumaster.resume", "edumaster.workspace.g", "edumaster:last-route"];
+  check("مفاتيح التنقل تُعرَّف، والتفضيلات وعلامة حارس التبويب لا", navKeys.every((key) => navState.isNavStateKey(key)) && keepKeys.every((key) => !navState.isNavStateKey(key)), navKeys.filter((key) => !navState.isNavStateKey(key)).concat(keepKeys.filter((key) => navState.isNavStateKey(key))));
+  const fakeSession = new MemoryStorage();
+  const fakeLocal = new MemoryStorage();
+  for (const key of [...keepKeys, ...navKeys]) {
+    fakeSession.setItem(key, "x");
+    fakeLocal.setItem(key, "y");
+  }
+  (globalThis as Record<string, unknown>).window = { sessionStorage: fakeSession, localStorage: fakeLocal };
+  const removed = navState.clearSavedNavigation();
+  check("المسح يزيل كل مفاتيح التنقل من التخزينين ويبقي البقية", removed === navKeys.length * 2 && fakeSession.keys().join("|") === [...keepKeys].sort().join("|") && fakeLocal.keys().join("|") === [...keepKeys].sort().join("|"), [removed, fakeSession.keys(), fakeLocal.keys()]);
+  check("مسح ثانٍ بلا مفاتيح ⇒ 0 بلا خطأ", navState.clearSavedNavigation() === 0);
+  (globalThis as Record<string, unknown>).window = {
+    get sessionStorage(): Storage {
+      throw new Error("denied");
+    },
+    get localStorage(): Storage {
+      throw new Error("denied");
+    },
+  };
+  check("تخزين ممنوع (وضع خاص صارم) ⇒ لا ينهار", navState.clearSavedNavigation() === 0);
+  delete (globalThis as Record<string, unknown>).window;
+
+  /* ═════ 2) رقم المساق تلقائي ═════ */
+  section("2) رقم المساق (course.code) يُولَّد تلقائياً: CRS-NNNN");
+  check("قاعدة بلا رموز CRS ⇒ CRS-1001", groupsLib.generateCourseCode({ courses: [], sections: [] }) === "CRS-1001");
+  check("التالي بعد أكبر رقم مستعمل (مساق أو شعبة، حتى المحذوفة منطقياً) ⇒ لا تكرار", groupsLib.generateCourseCode({ courses: [{ code: "CRS-1007" } as never, { code: "CS201" } as never], sections: [{ courseCode: "crs-1012", deletedAt: "2026-01-01T00:00:00Z" } as never, { courseCode: "CRS-12AB" } as never] }) === "CRS-1013");
+  check("رموز لا تطابق الصيغة تُهمَل (CS201، CRS-، CRS-X)", groupsLib.generateCourseCode({ courses: [{ code: "CS201" } as never, { code: "CRS-" } as never, { code: "CRS-X9" } as never], sections: [] }) === "CRS-1001");
+
+  const before = await storage.getDatabase();
+  check("بيانات العرض لا تحوي رموز CRS مسبقاً", !before.courses.some((course) => /^CRS-\d+$/.test(course.code)));
+  const NAME_A = "برمجة تطبيقات الويب";
+  const first = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseName: NAME_A, name: "شعبة أحد ثلاثاء خميس" } });
+  const g1 = first.json.group as { id: string; code: string; courseCode: string; courseName: string; name: string; inviteCode: string } | undefined;
+  check("إنشاء مجموعة باسم المساق فقط (بلا رقم) ⇒ 201", first.status === 201 && g1 !== undefined, first.json);
+  check("الرقم المولَّد CRS-1001 ويُعاد في استجابة المجموعة", g1?.courseCode === "CRS-1001" && g1.courseName === NAME_A && g1.name === "شعبة أحد ثلاثاء خميس", g1);
+  check("رمز الشعبة وكود الانضمام يبنيان على الرمز المولَّد", g1?.code === "CRS-1001-G1" && /^CRS1001-[A-Z0-9]{6}$/.test(g1?.inviteCode ?? ""), [g1?.code, g1?.inviteCode]);
+  let db = await storage.getDatabase();
+  const course1 = db.courses.find((course) => course.code === "CRS-1001");
+  check("المساق نُخزِّن برمزه المولَّد وبمخرج تعلم عام", course1?.name === NAME_A && (course1?.clos.length ?? 0) === 1, course1);
+
+  const second = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseName: "نظم التشغيل", name: "شعبة الاثنين" } });
+  check("مساق آخر ⇒ CRS-1002 (تسلسل فريد)", second.status === 201 && second.json.group.courseCode === "CRS-1002", second.json.group);
+
+  const again = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseName: `  ${NAME_A.replace(" ", "   ")} `, name: "شعبة ثانية" } });
+  db = await storage.getDatabase();
+  check("مجموعة ثانية لنفس اسم المساق تعيد استعمال المساق وتبقي رمزه CRS-1001", again.status === 201 && again.json.group.courseCode === "CRS-1001" && db.courses.filter((course) => course.code === "CRS-1001").length === 1, again.json.group);
+  check("الشعبة الثانية برمز شعبة وكود انضمام مختلفين", again.json.group.code === "CRS-1001-G2" && again.json.group.inviteCode !== g1?.inviteCode, [again.json.group.code, again.json.group.inviteCode]);
+
+  const burst = await Promise.all(Array.from({ length: 6 }, (_, index) => call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseName: `مساق متزامن ${index + 1}`, name: `ش${index + 1}` } })));
+  const burstCodes = burst.map((reply) => reply.json.group?.courseCode as string | undefined);
+  check("6 إنشاءات متزامنة ⇒ 201 ورموز فريدة (لا تكرار)", burst.every((reply) => reply.status === 201) && new Set(burstCodes).size === 6 && burstCodes.every((code) => /^CRS-\d{4,}$/.test(code ?? "")), burstCodes);
+  db = await storage.getDatabase();
+  const crsCodes = db.courses.map((course) => course.code).filter((code) => /^CRS-\d+$/.test(code));
+  check("كل رموز المساقات المولَّدة فريدة في القاعدة", new Set(crsCodes).size === crsCodes.length, crsCodes);
+  check("القاعدة سليمة بعد الإنشاءات", integrity.validateDatabase(db).errors === 0, integrity.validateDatabase(db).issues.filter((issue) => issue.severity === "error").slice(0, 3));
+
+  const noName = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { name: "x" } });
+  const htmlName = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseName: "<b>x</b>" } });
+  check("اسم المساق مطلوب ونظيف: غيابه أو وسوم HTML ⇒ 400", noName.status === 400 && htmlName.status === 400, [noName.status, htmlName.status]);
+
+  const legacy = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseName: "قواعد بيانات قديمة", courseCode: "cs 340" } });
+  check("عميل API قديم يرسل رقماً يدوياً ما زال يعمل (يُنظَّف) ولا يستهلك تسلسل CRS", legacy.status === 201 && legacy.json.group.courseCode === "CS 340", legacy.json.group);
+  const next = await call(groupsRoute.POST, "POST", "/api/groups", { cookie: sami, body: { courseName: "مساق بعد اليدوي" } });
+  const lastBurst = Math.max(...burstCodes.map((code) => Number((code ?? "").slice(4))));
+  check("التسلسل يتابع بعد الرمز اليدوي بلا قفزة", next.status === 201 && next.json.group.courseCode === `CRS-${lastBurst + 1}`, [next.json.group?.courseCode, lastBurst]);
+
+  const layan = await demo("usr-demo-layan");
+  const joined = await call(joinRoute.POST, "POST", "/api/groups/join", { cookie: layan, body: { code: g1?.inviteCode ?? "" } });
+  const mine = await call(groupsRoute.GET, "GET", "/api/groups", { cookie: layan });
+  const seen = (mine.json.groups as Array<{ id: string; courseCode: string; courseName: string; name: string }>).find((item) => item.id === g1?.id);
+  check("الطالب يرى اسم المساق والمجموعة ورقم المساق المولَّد", (joined.status === 200 || joined.status === 201) && seen?.courseCode === "CRS-1001" && seen.courseName === NAME_A && seen.name === "شعبة أحد ثلاثاء خميس", [joined.status, seen]);
+
+  /* ═════ 3) الواجهة: تسلسل العناوين وغياب الشريط العلوي ═════ */
+  section("3) الواجهة (بنية المصدر): المساق عنوان رئيسي وتحته المجموعة، بلا شريط علوي «كل المجموعات»");
+  const read = (file: string): string => fs.readFileSync(path.join(process.cwd(), file), "utf8");
+  const card = read("src/components/hub/GroupCard.tsx");
+  const header = read("src/components/hub/GroupHeader.tsx");
+  const shell = read("src/components/AppShell.tsx");
+  const widgets = read("src/components/FloatingWidgets.tsx");
+  const panel = read("src/components/teacher/GroupsPanel.tsx");
+  check("GroupCard: عنوان المساق (course) قبل اسم المجموعة (name) وهو h3 الرئيسي", card.indexOf('data-testid="group-card-course"') > 0 && card.indexOf('data-testid="group-card-name"') > card.indexOf('data-testid="group-card-course"') && /<h3[^>]*data-testid="group-card-course"[^>]*>\s*<span className="truncate">\{group\.courseName/.test(card));
+  check("GroupHeader: اسم المساق أولاً بخط أكبر ثم اسم المجموعة", header.indexOf('data-testid="group-header-course"') > 0 && header.indexOf('data-testid="group-header-name"') > header.indexOf('data-testid="group-header-course"') && (header.split("\n").find((line) => line.includes("group-header-course")) ?? "").includes("text-xl"));
+  check("GroupHeader بلا زر «كل المجموعات» في الحالة العادية (الرابط الوحيد في حالة المجموعة غير المتاحة)", (header.match(/<Link /g) ?? []).length === 1 && header.indexOf("<Link ") < header.indexOf("group-header-course"));
+  check("GroupsPanel: عنوان المساق ثم سطر اسم المجموعة، ولا حقل لرقم المساق في النموذج", panel.indexOf('data-testid="group-course-title"') > 0 && panel.indexOf('data-testid="group-name-line"') > panel.indexOf('data-testid="group-course-title"') && !panel.includes('data-testid="course-code-input"') && panel.includes('data-testid="course-code-auto"'));
+  check("AppShell بلا الشريط العلوي: لا back-to-hub ولا عنوان صفحة ولا زر طيّ في ترويسة", !shell.includes("back-to-hub") && !shell.includes("pageTitleFor") && !shell.includes("pinnedBars") && !shell.includes("ShellControlsContext"));
+  check("زر الطيّ داخل الشريط الجانبي، وزر القائمة للهاتف في الويدجات العائمة", /data-testid="sidebar-toggle"/.test(shell) && widgets.includes('data-testid="widget-menu"') && widgets.includes("md:hidden"));
+  check("القائمة الجانبية تحتفظ بعنصر «كل المجموعات» للمدرس والطالب", (await import("../src/lib/navigation")).navFor("student")[0]!.items[0]!.label === "كل المجموعات" && (await import("../src/lib/navigation")).navFor("instructor")[0]!.items[0]!.label === "كل المجموعات");
+  check("نموذج الإنشاء لا يرسل رقم المساق", !read("src/components/hub/CreateGroupDialog.tsx").includes("courseCode: courseCode") && !panel.includes("courseCode: courseCode"));
+  check("حراس الدخول يستعملون loginUrl (لا next بآخر مجموعة)", read("src/lib/pageGuard.ts").includes("loginUrl(nextPath)") && read("src/components/session/RouteGuard.tsx").includes("loginUrl(") && read("src/app/login/page.tsx").includes("landingPathFor("));
+  check("الخروج وصفحة الدخول ينظّفان حالة التنقل", read("src/components/session/SessionProvider.tsx").includes("clearSavedNavigation()") && read("src/components/auth/LoginView.tsx").includes("clearSavedNavigation()"));
+
+  console.log(`\nالنتيجة: ${passed} نجح، ${failed} فشل`);
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  if (failed > 0) process.exit(1);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
