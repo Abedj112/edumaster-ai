@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build",
+  "functions": {
+    "src/app/api/lectures/upload/route.ts": { "maxDuration": 300 },
+    "src/app/api/ai/generate/route.ts": { "maxDuration": 120 },
+    "src/app/api/ai/evaluate/route.ts": { "maxDuration": 90 },
+    "src/app/api/integrations/classroom/route.ts": { "maxDuration": 120 },
+    "src/app/api/rag/retrieve/route.ts": { "maxDuration": 60 },
+    "src/app/api/student/remedial/route.ts": { "maxDuration": 90 },
+    "src/app/api/student/session/route.ts": { "maxDuration": 90 },
+    "src/app/api/student/verification/route.ts": { "maxDuration": 120 },
+    "src/app/api/events/route.ts": { "maxDuration": 300 }
+  }
+}

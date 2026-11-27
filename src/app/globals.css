@@ -1,0 +1,83 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  font-family: "Cairo Variable", "Cairo", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+/* خلفية «ورق دافئ» بتوهّجات لونية ناعمة (فيروزي من الأعلى، ومرجاني/زعفراني من الأسفل) ونقشة نقاط خفيفة جداً. */
+body {
+  @apply text-ink-800 antialiased;
+  min-height: 100vh;
+  background-color: #fbf6ec;
+  background-image:
+    radial-gradient(900px 520px at 100% -8%, rgba(18, 137, 127, 0.16), transparent 62%),
+    radial-gradient(760px 520px at -8% 108%, rgba(240, 96, 63, 0.13), transparent 62%),
+    radial-gradient(620px 420px at 55% 42%, rgba(251, 188, 46, 0.09), transparent 70%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='2' cy='2' r='1' fill='%23a89a82' fill-opacity='0.22'/%3E%3C/svg%3E");
+  background-attachment: fixed;
+}
+
+::selection {
+  @apply bg-brand-200 text-ink-900;
+}
+
+/* تركيز واضح ودافئ للوحة المفاتيح. */
+:focus-visible {
+  outline: none;
+}
+
+/* الأرقام والرموز التقنية تبقى من اليسار إلى اليمين داخل نص عربي. */
+.ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl2 border border-ink-200/80 bg-white/90 shadow-card backdrop-blur-[2px];
+  }
+
+  .card-hover {
+    @apply transition duration-200 hover:-translate-y-0.5 hover:shadow-lift;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold;
+  }
+
+  /* دخول الصفحة بحركة صعود ناعمة. */
+  .page-rise {
+    @apply animate-rise;
+  }
+}
+
+/* شريط تمرير رفيع بلون دافئ. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #d3c4ab transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
+}

@@ -1,0 +1,268 @@
+/**
+ * خادم Gemini تجريبي محلي لاختبار المحرك دون مفتاح حقيقي ودون شبكة.
+ *
+ * يحاكي:
+ *   POST /v1beta/models/{model}:generateContent       (systemInstruction + generationConfig + responseSchema)
+ *   POST /v1beta/models/{model}:batchEmbedContents    (تضمينات حتمية 768 بُعداً)
+ *   GET  /_debug/log                                   (سجل الطلبات للفحص)
+ *
+ * التشغيل المنفصل:  npx tsx scripts/mock-gemini.ts 4600
+ * ثم:  GEMINI_BASE_URL=http://localhost:4600 GEMINI_API_KEY=AIzaMockKey123456 npm run dev
+ */
+
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { pathToFileURL } from "node:url";
+
+export interface MockOptions {
+  /** نماذج تُرجع 404 (تحاكي اسماً غير منشور أو متقاعداً). */
+  unavailableModels?: readonly string[];
+  /** نماذج ترفض responseSchema بخطأ 400. */
+  rejectSchemaModels?: readonly string[];
+  /** يُفشل طلبات التضمين بخطأ 500. */
+  failEmbeddings?: boolean;
+  /** تأخير مصطنع بالمللي ثانية. */
+  latencyMs?: number;
+}
+
+export interface MockLogEntry {
+  kind: "generate" | "embed";
+  model: string;
+  status: number;
+  role: string;
+  temperature: number | null;
+  maxOutputTokens: number | null;
+  mimeType: string | null;
+  hasSystemInstruction: boolean;
+  schemaType: string | null;
+  schemaHasUppercaseTypes: boolean;
+  apiKeyHeader: boolean;
+  batchSize: number;
+  taskType: string | null;
+  /** نص الطلب كما وصل (للتحقق من عدم تسريب بيانات شخصية). */
+  prompt?: string;
+}
+
+const DIMS = 768;
+
+function roleOf(system: string): string {
+  if (system.includes("محلل محتوى")) return "extractor";
+  if (system.includes("واضع أسئلة")) return "questioner";
+  if (system.includes("مقيّم دلالي")) return "evaluator";
+  if (system.includes("«مرشد»")) return "nour";
+  if (system.includes("مصمّم مسار علاجي")) return "remedial";
+  if (system.includes("مستشار تدريس جامعي")) return "planner";
+  if (system.includes("مشخّص فجوات")) return "diagnostician";
+  if (system.includes("تلميح")) return "hinter";
+  if (system.includes("تلخيص")) return "summarizer";
+  return "ping";
+}
+
+function hashToken(token: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < token.length; index += 1) {
+    hash ^= token.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash) % DIMS;
+}
+
+/** تضمين حتمي: حقيبة كلمات مجزّأة (كلمات مشتركة ⇒ تشابه أعلى) ثم تطبيع وحدة. */
+function embed(text: string): number[] {
+  const vector = new Array<number>(DIMS).fill(0);
+  const tokens = text
+    .toLowerCase()
+    .replace(/[ً-ْ]/g, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((token) => token.length >= 2)
+    .map((token) => (token.startsWith("ال") && token.length > 4 ? token.slice(2) : token));
+  for (const token of tokens) {
+    const index = hashToken(token);
+    vector[index] = (vector[index] ?? 0) + 1;
+  }
+  const norm = Math.sqrt(vector.reduce((total, value) => total + value * value, 0)) || 1;
+  return vector.map((value) => value / norm);
+}
+
+function hasUppercaseTypes(schema: unknown): boolean {
+  if (typeof schema !== "object" || schema === null) return false;
+  const record = schema as Record<string, unknown>;
+  const type = record.type;
+  if (typeof type !== "string" || type !== type.toUpperCase()) return false;
+  const properties = record.properties;
+  if (typeof properties === "object" && properties !== null) {
+    return Object.values(properties).every((child) => hasUppercaseTypes(child));
+  }
+  if (record.items) return hasUppercaseTypes(record.items);
+  return true;
+}
+
+function answerFor(role: string, prompt: string): unknown {
+  switch (role) {
+    case "extractor":
+      return {
+        concepts: [
+          {
+            title: "تمثيل الرسم البياني",
+            page: 82,
+            bloomLevel: "analyze",
+            difficulty: "medium",
+            cloCodes: ["CLO1"],
+            prerequisiteTitles: ["الطابور"],
+            studentQuestion: "كيف نخزن الرسم في الذاكرة؟",
+            simpleExplanation: "نخزن العقد والحواف بمصفوفة أو قائمة جوار.",
+            example: "مثال: خريطة مدن.",
+            keyPoints: [
+              { label: "مصفوفة الجوار", text: "مصفوفة الجوار تخزن مصفوفة ثنائية الأبعاد بحجم n × n وتتيح التحقق بزمن O(1).", keywords: ["مصفوفة", "الجوار"], page: 82, probe: "كم تستهلك من الذاكرة؟" },
+            ],
+            checkQuestion: { prompt: "أيهما أوفر؟", options: ["مصفوفة الجوار", "قائمة الجوار", "كلاهما", "لا شيء"], answerIndex: 1 },
+          },
+        ],
+      };
+    case "questioner": {
+      const ids = [...prompt.matchAll(/\[([^\]]+)\] \(ص/g)].map((match) => match[1]);
+      return {
+        questions: [
+          { kind: "conceptual", text: "اشرح طريقتي تمثيل الرسم البياني وأيهما أوفر للرسوم المتفرقة؟", modelAnswer: "مصفوفة وقائمة.", keyPointIds: ids.slice(0, 2), bloomLevel: "understand", difficulty: "medium" },
+        ],
+      };
+    }
+    case "evaluator": {
+      const ids = [...prompt.matchAll(/- \[([^\]]+)\] /g)].map((match) => match[1]);
+      return {
+        points: ids.map((id, index) => ({ keyPointId: id, status: index === 0 ? "matched" : "missing", evidence: index === 0 ? "كلام الطالب" : "" })),
+        rubric: { accuracy: 70, prerequisiteLinking: 20, application: 80, causal: 40 },
+        hasExample: true,
+        hasReasoning: false,
+        comprehension: 55,
+        feedback: "جيد لكن ينقص الباقي.",
+        nextProbe: "ماذا عن الباقي؟",
+      };
+    }
+    case "nour":
+      return { reply: "يا معلّمي، ما زلت محتاراً: هل توضّح لي الفكرة الناقصة بمثال صغير؟ (ص. من المحاضرة)" };
+    case "remedial": {
+      const ids = [...prompt.matchAll(/- id=(\S+) \|/g)].map((match) => match[1]);
+      return {
+        steps: ids.map((id) => ({ id, body: "نص علاجي مصاغ بالنموذج من المحاضرة.", analogy: null, bullets: ["نقطة أولى", "نقطة ثانية"], rows: [], hints: ["تلميح أول"], solution: null })),
+      };
+    }
+    case "planner": {
+      const indexes = [...prompt.matchAll(/^#(\d+) /gm)].map((match) => Number(match[1]));
+      return {
+        plans: indexes.map((index) => ({ index, title: `خطة مصاغة بالنموذج ${index}`, summary: "ملخص عملي مصاغ بالنموذج اعتماداً على الأرقام المرسلة.", actions: [{ kind: "reteach", title: "أعد الشرح بمثال جديد", detail: "خصّص عشر دقائق في بداية المحاضرة القادمة." }, { kind: "practice", title: "كلّف الطلبة بتدريب قصير", detail: "تدريب علاجي يُنجز قبل المحاضرة التالية." }] })),
+      };
+    }
+    case "diagnostician":
+      return { reason: "السبب مستند إلى إجابة الطالب والصفحات." };
+    default:
+      return { ok: true };
+  }
+}
+
+export interface MockGemini {
+  url: string;
+  port: number;
+  log: MockLogEntry[];
+  options: MockOptions;
+  close: () => Promise<void>;
+}
+
+export async function startMockGemini(port = 0, options: MockOptions = {}): Promise<MockGemini> {
+  const log: MockLogEntry[] = [];
+  const server = http.createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk: Buffer) => {
+      raw += chunk.toString("utf8");
+    });
+    request.on("end", () => {
+      const respond = (status: number, body: unknown): void => {
+        response.statusCode = status;
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify(body));
+      };
+      const finish = (): void => {
+        const url = request.url ?? "";
+        if (request.method === "GET" && url === "/_debug/log") return respond(200, log);
+        const match = /^\/v1beta\/models\/([^:]+):(generateContent|batchEmbedContents)$/.exec(url);
+        if (request.method !== "POST" || !match) return respond(404, { error: { code: 404, message: "not found" } });
+        const model = decodeURIComponent(match[1] ?? "");
+        const action = match[2];
+        const apiKeyHeader = typeof request.headers["x-goog-api-key"] === "string" && request.headers["x-goog-api-key"].length > 5;
+        let body: Record<string, unknown>;
+        try {
+          body = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          return respond(400, { error: { code: 400, message: "Invalid JSON payload received." } });
+        }
+
+        if (action === "batchEmbedContents") {
+          const requests = Array.isArray(body.requests) ? (body.requests as Array<Record<string, unknown>>) : [];
+          const status = options.failEmbeddings ? 500 : 200;
+          log.push({
+            kind: "embed", model, status, role: "embed", temperature: null, maxOutputTokens: null, mimeType: null,
+            hasSystemInstruction: false, schemaType: null, schemaHasUppercaseTypes: false, apiKeyHeader,
+            batchSize: requests.length, taskType: typeof requests[0]?.taskType === "string" ? (requests[0]?.taskType as string) : null,
+          });
+          if (options.failEmbeddings) return respond(500, { error: { code: 500, message: "embedding backend down" } });
+          const embeddings = requests.map((item) => {
+            const content = item.content as { parts?: Array<{ text?: string }> } | undefined;
+            return { values: embed(content?.parts?.[0]?.text ?? "") };
+          });
+          return respond(200, { embeddings });
+        }
+
+        const system = ((body.systemInstruction as { parts?: Array<{ text?: string }> } | undefined)?.parts?.[0]?.text) ?? "";
+        const contents = body.contents as Array<{ parts?: Array<{ text?: string }> }> | undefined;
+        const prompt = contents?.[0]?.parts?.[0]?.text ?? "";
+        const config = (body.generationConfig as Record<string, unknown> | undefined) ?? {};
+        const schema = config.responseSchema;
+        const role = roleOf(system);
+        const entry: MockLogEntry = {
+          kind: "generate", model, status: 200, role,
+          temperature: typeof config.temperature === "number" ? config.temperature : null,
+          maxOutputTokens: typeof config.maxOutputTokens === "number" ? config.maxOutputTokens : null,
+          mimeType: typeof config.responseMimeType === "string" ? config.responseMimeType : null,
+          hasSystemInstruction: system.length > 0,
+          schemaType: typeof (schema as { type?: unknown } | undefined)?.type === "string" ? ((schema as { type: string }).type) : null,
+          schemaHasUppercaseTypes: hasUppercaseTypes(schema),
+          apiKeyHeader, batchSize: 0, taskType: null,
+        };
+        if ((options.unavailableModels ?? []).includes(model)) {
+          entry.status = 404;
+          log.push(entry);
+          return respond(404, { error: { code: 404, message: `models/${model} is not found for API version v1beta, or is not supported for generateContent.`, status: "NOT_FOUND" } });
+        }
+        if (schema !== undefined && (options.rejectSchemaModels ?? []).includes(model)) {
+          entry.status = 400;
+          log.push(entry);
+          return respond(400, { error: { code: 400, message: 'Invalid JSON payload received. Unknown name "responseSchema" at generation_config', status: "INVALID_ARGUMENT" } });
+        }
+        entry.prompt = prompt;
+        log.push(entry);
+        const text = JSON.stringify(answerFor(role, prompt));
+        return respond(200, { candidates: [{ content: { parts: [{ text }] }, finishReason: "STOP" }] });
+      };
+      if (options.latencyMs && options.latencyMs > 0) setTimeout(finish, options.latencyMs);
+      else finish();
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(port, resolve));
+  const actual = (server.address() as AddressInfo).port;
+  return {
+    url: `http://localhost:${actual}`,
+    port: actual,
+    log,
+    options,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+const invokedDirectly = process.argv[1] ? import.meta.url === pathToFileURL(process.argv[1]).href : false;
+if (invokedDirectly) {
+  const port = Number(process.argv[2] ?? "4600");
+  void startMockGemini(port, { unavailableModels: ["gemini-3.8-flash"] }).then((mock) => {
+    console.log(`Mock Gemini يعمل على ${mock.url} (النموذج gemini-3.8-flash يُرجع 404 عمداً لاختبار الرجوع)`);
+  });
+}

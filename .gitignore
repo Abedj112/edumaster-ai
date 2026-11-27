@@ -1,0 +1,39 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+
+# next.js
+/.next/
+/out/
+next-env.d.ts
+
+# production
+/build
+
+# runtime data (قاعدة البيانات المحلية تُنشأ تلقائياً عند أول تشغيل)
+/.data/
+
+# environment
+.env
+.env.local
+.env*.local
+!.env.example
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# misc
+.DS_Store
+*.pem
+*.tsbuildinfo
+coverage/
+.vercel
+*.zip
+
+# TypeScript incremental cache
+*.tsbuildinfo
