@@ -9,6 +9,8 @@
  * - الهاتف (< 768px): قسم واحد بملء الشاشة وشريط تبويب سفلي ثابت بثلاثة أزرار كبيرة: «الشرائح» و«مساعد AI» و«أسئلة المحاضرة»،
  *   ويتبع ارتفاع النافذة المرئي (visualViewport) فلا يختفي مربع الكتابة خلف لوحة المفاتيح.
  * - عرض PDF بثلاث طرق: عارض المتصفح الأصلي (شاشات كبيرة)، عارض المنصة (pdf.js)، أو النص المفهرس لأي صيغة أخرى أو عند فشل الأصل.
+ * - وضع تركيز المساعد: عند التركيز على مربع كتابة المساعد (حاسوب أو هاتف) يتحوّل القارئ كله إلى واجهة ملء الشاشة (fixed inset-0 z-50) تختفي فيها
+ *   ترويسة القارئ والمستند وشريط التبويب والويدجات العلوية، ويبقى المساعد وحده بارتفاع الشاشة المرئي (visualViewport)؛ «رجوع للشرائح» أو Escape يعيدان العرض.
  * - للمدرس: أسئلة الطلبة المجهولة لحظياً في «أسئلة المحاضرة»؛ للطالب: الاستطلاع المفتوح وخانة «اسأل بسرية». تنقّل بلوحة المفاتيح (← التالي / → السابق).
  */
 
@@ -35,6 +37,7 @@ import {
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { useBodyScrollLock, useVisualViewportBox } from "@/components/FocusShell";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import AnonAskBox from "@/components/student/AnonAskBox";
 import PollsStudent, { useStudentPolls } from "@/components/student/PollsStudent";
@@ -155,7 +158,7 @@ export default function DocumentViewer({
   const [sideTab, setSideTab] = useState<"main" | "study">("study");
   const [section, setSection] = useState<MobileSection>("doc");
   const [manualPage, setManualPage] = useState(1);
-  const [viewport, setViewport] = useState<{ height: number; top: number } | null>(null);
+  const [aiFocus, setAiFocus] = useState(false);
   const polls = useStudentPolls(role === "student");
 
   /* عند الفتح نُحضر القارئ إلى أعلى الشاشة ليظهر كاملاً. */
@@ -163,23 +166,20 @@ export default function DocumentViewer({
     rootRef.current?.scrollIntoView({ block: "start" });
   }, []);
 
-  /* الهاتف: الارتفاع المرئي الفعلي (يتقلص مع لوحة المفاتيح) كي يبقى مربع الكتابة ظاهراً. */
+  /* الارتفاع المرئي الفعلي (يتقلص مع لوحة مفاتيح الهاتف) على الهاتف وفي وضع تركيز المساعد. */
+  const viewport = useVisualViewportBox(isMobile || aiFocus);
+  const focusing = aiFocus && !fullscreen;
+  useBodyScrollLock(focusing);
+
+  /* Escape يخرج من وضع تركيز المساعد. */
   useEffect(() => {
-    if (!isMobile) {
-      setViewport(null);
-      return undefined;
-    }
-    const visual = window.visualViewport;
-    if (!visual) return undefined;
-    const update = (): void => setViewport({ height: Math.round(visual.height), top: Math.round(visual.offsetTop) });
-    update();
-    visual.addEventListener("resize", update);
-    visual.addEventListener("scroll", update);
-    return () => {
-      visual.removeEventListener("resize", update);
-      visual.removeEventListener("scroll", update);
+    if (!aiFocus) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setAiFocus(false);
     };
-  }, [isMobile]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [aiFocus]);
   const keyboardOpen = isMobile && viewport !== null && typeof window !== "undefined" && viewport.height < window.innerHeight - 140;
 
   /* قائمة «المزيد»: تُغلق بالنقر خارجها أو Escape. */
@@ -297,13 +297,18 @@ export default function DocumentViewer({
 
   const rootClass = fullscreen
     ? "h-dvh"
-    : isMobile
-      ? "fixed inset-x-0 bottom-0 z-30"
-      : immersive
-        ? "h-[calc(100dvh-3.5rem)] min-h-[28rem] scroll-mt-14"
-        : "h-[calc(100dvh-4.5rem)] min-h-[28rem] scroll-mt-16 rounded-2xl border border-ink-200";
-  const rootStyle =
-    isMobile && !fullscreen
+    : focusing
+      ? "fixed inset-x-0 top-0 z-50 h-[100dvh]"
+      : isMobile
+        ? "fixed inset-x-0 bottom-0 z-30"
+        : immersive
+          ? "h-[calc(100dvh-3.5rem)] min-h-[28rem] scroll-mt-14"
+          : "h-[calc(100dvh-4.5rem)] min-h-[28rem] scroll-mt-16 rounded-2xl border border-ink-200";
+  const rootStyle = focusing
+    ? viewport
+      ? { top: viewport.top, height: viewport.height, bottom: "auto" }
+      : undefined
+    : isMobile && !fullscreen
       ? keyboardOpen && viewport
         ? { top: viewport.top, height: viewport.height, bottom: "auto" }
         : viewport
@@ -322,7 +327,7 @@ export default function DocumentViewer({
   return (
     <div ref={rootRef} className={`flex flex-col overflow-hidden bg-ink-100 ${rootClass}`} style={rootStyle} data-testid="doc-viewer" data-mobile={isMobile ? "1" : "0"}>
       {/* ───── الشريط العلوي الموحّد ───── */}
-      <header className="relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-ink-200 bg-white px-2 sm:px-3" data-testid="viewer-bar">
+      <header className={`relative z-20 h-14 shrink-0 items-center gap-2 border-b border-ink-200 bg-white px-2 sm:px-3 ${focusing ? "hidden" : "flex"}`} data-testid="viewer-bar">
         <button type="button" onClick={onClose} className={iconButton} aria-label="رجوع إلى القائمة" title="رجوع" data-testid="viewer-back">
           <ArrowRight className="h-5 w-5" aria-hidden />
         </button>
@@ -439,7 +444,7 @@ export default function DocumentViewer({
         </div>
       </header>
 
-      {role === "teacher" && !lecture.hasOriginal ? (
+      {role === "teacher" && !lecture.hasOriginal && !focusing ? (
         <p className="flex items-start gap-2 border-b border-amber-300 bg-amber-100 px-3 py-2 text-xs font-semibold text-amber-950" role="note" data-testid="no-original-note">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>
@@ -450,7 +455,7 @@ export default function DocumentViewer({
 
       {/* ───── المحتوى: المستند + اللوحة الجانبية ───── */}
       <div className="flex min-h-0 flex-1">
-        <div className={`relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-ink-100 p-3 sm:p-6 ${showDoc ? "" : "hidden"}`} data-testid="viewer-content">
+        <div className={`relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-ink-100 p-3 sm:p-6 ${showDoc && !focusing ? "" : "hidden"}`} data-testid="viewer-content">
           {mode === "native" ? (
             <object data={`${fileUrl}#toolbar=1&navpanes=0&view=FitH`} type="application/pdf" aria-label={`الملف الأصلي: ${lecture.title}`} className="block h-full min-h-[28rem] w-full rounded-lg border border-ink-200 bg-white" data-testid="native-pdf">
               <div className="space-y-3 p-6 text-center text-sm text-ink-700">
@@ -509,13 +514,13 @@ export default function DocumentViewer({
         </div>
 
         <aside
-          className={`flex min-h-0 flex-col bg-white ${showSide ? "" : "hidden"} ${isMobile ? "w-full" : "shrink-0 border-s border-ink-200 transition-[width] duration-200"}`}
-          style={isMobile ? undefined : { width: sideWidth, minWidth: 320 }}
+          className={`flex min-h-0 flex-col bg-white ${showSide || focusing ? "" : "hidden"} ${isMobile || focusing ? "w-full" : "shrink-0 border-s border-ink-200 transition-[width] duration-200"}`}
+          style={isMobile || focusing ? (focusing ? { width: "100%" } : undefined) : { width: sideWidth, minWidth: 320 }}
           aria-label={role === "teacher" ? "أسئلة الطلبة والمساعد الدراسي" : "المساعد الدراسي وأسئلة المحاضرة"}
           data-testid="viewer-side"
           data-wide={wide ? "1" : "0"}
         >
-          {!isMobile ? (
+          {!isMobile && !focusing ? (
             <div className="flex items-stretch border-b border-ink-200" data-testid="side-header">
               {hasMain ? (
                 <div className="grid min-w-0 flex-1 grid-cols-2 text-sm font-extrabold" role="tablist" aria-label="أقسام اللوحة الجانبية">
@@ -545,7 +550,7 @@ export default function DocumentViewer({
 
           {/* اللوحتان تبقيان مركّبتين وتُخفى غير النشطة: عدّاد أسئلة الطلبة يستمر والمساعد لا يفقد محادثته عند التبديل. */}
           <div className={`min-h-0 flex-1 ${activeTab === "study" ? "" : "hidden"}`} data-testid="side-study">
-            <StudyAssistant lectureId={lecture.id} page={studyPage} maxPage={studyMax} pageEditable={nativeView} onPageChange={setManualPage} />
+            <StudyAssistant lectureId={lecture.id} page={studyPage} maxPage={studyMax} pageEditable={nativeView} onPageChange={setManualPage} focusMode={focusing} onFocusModeChange={setAiFocus} />
           </div>
           {hasMain ? (
             <div className={`min-h-0 flex-1 flex-col ${activeTab === "main" ? "flex" : "hidden"}`} data-testid="side-main">
@@ -563,7 +568,7 @@ export default function DocumentViewer({
       </div>
 
       {/* ───── الهاتف: شريط تبويب سفلي ثابت بثلاثة أزرار كبيرة ───── */}
-      {isMobile && !keyboardOpen ? (
+      {isMobile && !keyboardOpen && !focusing ? (
         <nav className="grid shrink-0 border-t border-ink-200 bg-white pb-[env(safe-area-inset-bottom)]" style={{ gridTemplateColumns: `repeat(${mobileTabs.length}, minmax(0, 1fr))` }} role="tablist" aria-label="أقسام القارئ" data-testid="mobile-tabs">
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;

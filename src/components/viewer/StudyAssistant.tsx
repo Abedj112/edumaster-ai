@@ -8,11 +8,15 @@
  * - كاش مزدوج للإجابات: ذاكرة الصفحة (Map) + sessionStorage (مفتاحه يتضمن معرّف المستخدم لئلا يتسرب نص بين حسابين في التبويب نفسه)،
  *   فيظهر الرد في 0ms عند التنقل بين الصفحات والعودة إليها، دون أي استدعاء. كاش الخادم إضافي.
  * - تغيير الصفحة أو إغلاق القارئ يلغي الطلب الجاري؛ أثناء كويز جارٍ يُعطَّل المساعد (نزاهة الاختبار).
+ * - وضع التركيز: بمجرد التركيز على مربع الكتابة يطلب المساعد من القارئ (onFocusModeChange) ملء الشاشة كلها؛ عندها يظهر شريط h-12
+ *   فيه «رجوع للشرائح» وعنوان المساعد ورقم الصفحة، ويتمدد مربع الكتابة تلقائياً (ChatComposer) ويبقى مثبّتاً أسفل الشاشة.
  */
 
-import { BookOpenCheck, FileQuestion, ListChecks, Send, Sparkles, Square, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { BookOpenCheck, FileQuestion, ListChecks, Sparkles, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { ChatComposer, ChatText } from "@/components/ChatParts";
+import { FocusBar } from "@/components/FocusShell";
 import { useSession } from "@/components/session/SessionProvider";
 import { Spinner } from "@/components/ui";
 import { isExamActive, subscribeExam } from "@/lib/examGuard";
@@ -120,46 +124,6 @@ function shortHash(value: string): string {
   return (hash >>> 0).toString(36);
 }
 
-/** عرض نص خفيف: قوائم «-» وأرقام و**خط عريض**، بلا HTML خام. */
-function LiteText({ text }: { text: string }) {
-  const lines = useMemo(() => text.replace(/\r/g, "").split("\n"), [text]);
-  return (
-    <div className="space-y-2 text-[15px] leading-7 text-ink-900">
-      {lines.map((line, index) => {
-        const content = line.trim();
-        if (!content) return null;
-        const bullet = /^[-•*]\s+(.*)$/.exec(content);
-        const numbered = /^(\d+)[.)]\s+(.*)$/.exec(content);
-        const body = bullet?.[1] ?? numbered?.[2] ?? content;
-        const parts = body.split(/(\*\*[^*]+\*\*)/g).map((part, at) =>
-          part.startsWith("**") && part.endsWith("**") && part.length > 4 ? <strong key={at}>{part.slice(2, -2)}</strong> : <span key={at}>{part}</span>,
-        );
-        if (bullet) {
-          return (
-            <p key={index} className="flex gap-2.5 ps-1">
-              <span aria-hidden className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
-              <span className="min-w-0 break-words">{parts}</span>
-            </p>
-          );
-        }
-        if (numbered) {
-          return (
-            <p key={index} className="flex gap-2.5 ps-1">
-              <span className="ltr shrink-0 font-extrabold text-brand-700">{numbered[1]}.</span>
-              <span className="min-w-0 break-words">{parts}</span>
-            </p>
-          );
-        }
-        return (
-          <p key={index} className="break-words">
-            {parts}
-          </p>
-        );
-      })}
-    </div>
-  );
-}
-
 type MessageStatus = "streaming" | "done" | "stopped" | "error";
 
 interface ChatMessage {
@@ -182,6 +146,9 @@ export interface StudyAssistantProps {
   /** يُظهر حقل رقم الصفحة (عارض المتصفح الأصلي لا يخبرنا بالصفحة الحالية). */
   pageEditable?: boolean;
   onPageChange?: (page: number) => void;
+  /** وضع التركيز (ملء الشاشة) الذي يديره القارئ؛ يُطلَب عند التركيز على مربع الكتابة. */
+  focusMode?: boolean;
+  onFocusModeChange?: (on: boolean) => void;
 }
 
 function badgeOf(meta: StudyMeta | null): { label: string; tone: string } | null {
@@ -191,7 +158,7 @@ function badgeOf(meta: StudyMeta | null): { label: string; tone: string } | null
   return { label: "الذكاء الاصطناعي", tone: "bg-brand-100 text-brand-900" };
 }
 
-export default function StudyAssistant({ lectureId, page, maxPage, pageEditable = false, onPageChange }: StudyAssistantProps) {
+export default function StudyAssistant({ lectureId, page, maxPage, pageEditable = false, onPageChange, focusMode = false, onFocusModeChange }: StudyAssistantProps) {
   const { apiFetch, user } = useSession();
   const userId = user?.id ?? "anon";
   const examActive = useSyncExternalStore(subscribeExam, isExamActive, () => false);
@@ -378,39 +345,55 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
     { kind: "questions", label: "أسئلة متوقعة", icon: FileQuestion, testId: "study-questions" },
   ];
 
+  const leaveFocus = (): void => {
+    onFocusModeChange?.(false);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  };
+
+  const pageControl = pageEditable ? (
+    <label className="flex items-center gap-1.5 text-xs font-bold text-ink-700">
+      الصفحة
+      <input
+        type="number"
+        min={1}
+        {...(maxPage > 0 ? { max: maxPage } : {})}
+        value={page}
+        onChange={(event) => onPageChange?.(Math.max(1, Math.floor(Number(event.target.value) || 1)))}
+        className="ltr h-8 w-16 rounded-lg border border-ink-300 bg-white px-2 text-center text-base"
+        data-testid="study-page-input"
+      />
+      {maxPage > 0 ? <span className="ltr text-ink-500">/ {maxPage}</span> : null}
+    </label>
+  ) : (
+    <p className="shrink-0 text-xs text-ink-600">
+      الصفحة <span className="ltr font-extrabold text-ink-900" data-testid="study-page">{page}</span>
+    </p>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-white" data-testid="study-panel">
-      <div className="flex items-center gap-2 border-b border-ink-100 px-3 py-2">
-        <Sparkles className="h-4 w-4 shrink-0 text-brand-600" aria-hidden />
-        <p className="text-sm font-extrabold text-ink-900">المساعد الدراسي</p>
-        <span className="flex-1" />
-        {pageEditable ? (
-          <label className="flex items-center gap-1.5 text-xs font-bold text-ink-700">
-            الصفحة
-            <input
-              type="number"
-              min={1}
-              {...(maxPage > 0 ? { max: maxPage } : {})}
-              value={page}
-              onChange={(event) => onPageChange?.(Math.max(1, Math.floor(Number(event.target.value) || 1)))}
-              className="ltr h-8 w-16 rounded-lg border border-ink-300 bg-white px-2 text-center text-sm"
-              data-testid="study-page-input"
-            />
-            {maxPage > 0 ? <span className="ltr text-ink-500">/ {maxPage}</span> : null}
-          </label>
-        ) : (
-          <p className="text-xs text-ink-600">
-            الصفحة <span className="ltr font-extrabold text-ink-900" data-testid="study-page">{page}</span>
-          </p>
-        )}
-        {messages.length > 0 ? (
-          <button type="button" onClick={clear} disabled={working} aria-label="مسح المحادثة" title="مسح المحادثة" className="rounded-lg p-1.5 text-ink-500 hover:bg-ink-100 hover:text-ink-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:opacity-40" data-testid="study-clear">
-            <Trash2 className="h-4 w-4" aria-hidden />
-          </button>
-        ) : null}
-      </div>
+      {focusMode ? (
+        <FocusBar
+          onBack={leaveFocus}
+          backLabel="رجوع للشرائح"
+          title="المساعد الدراسي"
+          badge={pageControl}
+        />
+      ) : (
+        <div className="flex items-center gap-2 border-b border-ink-100 px-3 py-2">
+          <Sparkles className="h-4 w-4 shrink-0 text-brand-600" aria-hidden />
+          <p className="text-sm font-extrabold text-ink-900">المساعد الدراسي</p>
+          <span className="flex-1" />
+          {pageControl}
+          {messages.length > 0 ? (
+            <button type="button" onClick={clear} disabled={working} aria-label="مسح المحادثة" title="مسح المحادثة" className="rounded-lg p-1.5 text-ink-500 hover:bg-ink-100 hover:text-ink-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:opacity-40" data-testid="study-clear">
+              <Trash2 className="h-4 w-4" aria-hidden />
+            </button>
+          ) : null}
+        </div>
+      )}
 
-      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:min-h-[450px]" aria-live="polite" aria-busy={working} data-testid="study-output">
+      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 md:min-h-[450px] md:px-4" aria-live="polite" aria-busy={working} data-testid="study-output">
         {messages.length === 0 ? (
           <div className="flex h-full min-h-[10rem] flex-col items-center justify-center gap-3 px-4 text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
@@ -419,7 +402,7 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
             <p className="max-w-xs text-sm leading-7 text-ink-700">اطلب شرح الصفحة أو تلخيصها أو أسئلة متوقعة عليها، أو اكتب سؤالك. تُبنى الإجابة من الصفحات المتاحة لك فقط.</p>
           </div>
         ) : (
-          <ol className="space-y-5">
+          <ol className="mx-auto w-full max-w-3xl space-y-5">
             {messages.map((message) => {
               const badge = badgeOf(message.meta);
               const waiting = message.status === "streaming" && !message.text;
@@ -439,7 +422,7 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
                     ) : null}
                     {message.text ? (
                       <div data-testid="study-answer">
-                        <LiteText text={message.text} />
+                        <ChatText text={message.text} />
                         {message.status === "streaming" ? <span className="ms-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-brand-600 align-middle" aria-hidden /> : null}
                       </div>
                     ) : null}
@@ -472,59 +455,49 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
         )}
       </div>
 
-      <div className="space-y-2 border-t border-ink-200 bg-white px-3 pb-3 pt-2.5">
-        {notice ? (
-          <p className="rounded-lg bg-amber-100 px-2.5 py-1.5 text-xs font-bold text-amber-950" role="status">
-            {notice}
-          </p>
-        ) : null}
-        <div className="grid grid-cols-3 gap-1.5 sm:gap-2" role="group" aria-label="اختصارات سريعة">
-          {shortcuts.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.kind}
-                type="button"
-                onClick={() => void run(item.kind)}
-                disabled={working}
-                data-testid={item.testId}
-                className="inline-flex h-10 min-w-0 items-center justify-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-1.5 text-xs font-bold sm:gap-1.5 sm:px-3 sm:text-sm text-brand-900 transition hover:bg-brand-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitQuestion();
-          }}
-        >
-          <input
-            value={question}
-            onChange={(event) => setQuestion(event.target.value.slice(0, 400))}
-            placeholder="اسأل عن هذه الصفحة…"
-            aria-label="سؤالك للمساعد الدراسي"
-            maxLength={400}
-            disabled={working}
-            enterKeyHint="send"
-            className="h-11 min-w-0 flex-1 rounded-xl border border-ink-300 bg-white px-3 text-[15px] placeholder:text-ink-500 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-60"
-            data-testid="study-ask-input"
-          />
-          {working ? (
-            <button type="button" onClick={stop} aria-label="إيقاف الإجابة" title="إيقاف" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink-800 text-white hover:bg-ink-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400" data-testid="study-stop">
-              <Square className="h-4 w-4" aria-hidden />
-            </button>
-          ) : (
-            <button type="submit" disabled={question.trim().length < 2} aria-label="إرسال السؤال" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white transition hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-50" data-testid="study-ask-send">
-              <Send className="h-4 w-4 rtl:-scale-x-100" aria-hidden />
-            </button>
-          )}
-        </form>
-      </div>
+      <ChatComposer
+        value={question}
+        onChange={setQuestion}
+        onSend={submitQuestion}
+        placeholder="اسأل عن هذه الصفحة…"
+        ariaLabel="سؤالك للمساعد الدراسي"
+        maxLength={400}
+        sendDisabled={question.trim().length < 2}
+        working={working}
+        onStop={stop}
+        inputTestId="study-ask-input"
+        sendTestId="study-ask-send"
+        stopTestId="study-stop"
+        sendLabel="إرسال السؤال"
+        onFocus={() => onFocusModeChange?.(true)}
+        notice={
+          notice ? (
+            <p className="rounded-lg bg-amber-100 px-2.5 py-1.5 text-xs font-bold text-amber-950" role="status">
+              {notice}
+            </p>
+          ) : undefined
+        }
+        quick={
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2" role="group" aria-label="اختصارات سريعة">
+            {shortcuts.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.kind}
+                  type="button"
+                  onClick={() => void run(item.kind)}
+                  disabled={working}
+                  data-testid={item.testId}
+                  className="inline-flex h-10 min-w-0 items-center justify-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-1.5 text-xs font-bold text-brand-900 transition hover:bg-brand-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-50 sm:gap-1.5 sm:px-3 sm:text-sm"
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        }
+      />
     </div>
   );
 }

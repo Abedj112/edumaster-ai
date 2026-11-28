@@ -3,6 +3,14 @@
 دليل المشروع للمطوّرين ولأي وكيل برمجي (Claude Code). **الإصدار الحالي 3.0.0 (جاهزية الإنتاج — انظر «القسم −1» أدناه)؛ المرحلة 6 من 6 ✅ (1.0.0) — الخريطة المعرفية التفاعلية، لوحة الجودة والتنبؤ، تكامل Google Classroom.** ثم تحديث لاحق: دخول عبر Google ومجموعات بأكواد انضمام وحذف جولة العرض.
 
 
+## −4) وضع التركيز بملء الشاشة للمحادثة (يسبق باقي الوثيقة عند التعارض)
+
+- **المكونات المشتركة**: `components/FocusShell.tsx` (`FocusShell` Portal إلى `document.body` بـ `fixed inset-x-0 top-0 z-50 h-[100dvh]`، `FocusBar` شريط h-12، `useVisualViewportBox`، `useBodyScrollLock`) و`components/ChatParts.tsx` (`ChatComposer` textarea متمدد 60→160px بخط 16px مع Enter/Shift+Enter وsafe-area وزر ≥48px، و`ChatText`). أي محادثة جديدة للطالب تُبنى عليهما لا على حقول ad-hoc.
+- **`NourSessionPanel`** يلفّ كل حالاته (تحميل/بدء/جلسة) بـ `FocusShell` ويستقبل `onBack` من `StudentApp` (لا يُرسم `backToList` فوقه). شارة الشريط زر `progress-toggle` يفتح `progress-panel` كورقة كاملة على الهاتف ويكون عموداً ثابتاً من `lg`. المسودة في `DRAFTS` (Map بالذاكرة). testids محفوظة: `session-start`, `start-session`, `session-active`, `chat-box`, `messages` (حاوية التمرير)، `answer-input`, `send-answer`, `hint-btn`, `end-btn`, `confirm-end`, `session-ended`, `live-mastery`, `grounding`، وجديدة: `focus-shell`, `focus-bar`, `focus-back`, `focus-title`, `progress-toggle`, `progress-panel`, `progress-close`, `inline-eval`, `chat-composer`.
+- **`StudyAssistant`** يأخذ `focusMode/onFocusModeChange` ويطلب التركيز عند `onFocus` للصندوق؛ `DocumentViewer` يحمل الحالة `aiFocus` ويحوّل جذره إلى `fixed inset-x-0 top-0 z-50 h-[100dvh]` (بارتفاع `visualViewport`) ويخفي الترويسة والمستند وشريط التبويب. التحويل بتبديل classes فقط (بلا إعادة تركيب) كي يبقى التركيز على الصندوق ولا تُغلق لوحة المفاتيح.
+- **قواعد**: لا تعطّل textarea أثناء الانتظار (تُغلق لوحة المفاتيح على الهاتف)؛ حجم خط الحقول 16px كحد أدنى؛ الـ Portal يستعمل z-50 وتبقى الإشعارات (z-9999) والتنبيهات (z-10000) فوقه.
+- **الفحص**: `verify:navigation` (8 فحوص مصدرية جديدة).
+
 ## −3) قارئ «دراستي» الهادئ + الويدجات العلوية (يسبق باقي الوثيقة عند التعارض)
 
 - **`DocumentViewer`** يقبل `immersive` (يمرّره `LibraryPanel` للطالب). شريط علوي موحّد `viewer-bar` (رجوع، عنوان، «صفحة N من M»، «المزيد ⋯» `viewer-more`). الأدوات الثانوية كلها داخل قائمة المزيد (`mode-*`, `viewer-download`, `viewer-fullscreen`, `viewer-side-toggle`، والتكبير). لا تُضف أزراراً ثانوية خارجها.

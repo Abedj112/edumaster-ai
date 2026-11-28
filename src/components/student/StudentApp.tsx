@@ -375,21 +375,19 @@ function StudentWorkspace({
 
       {overview && tab === "home" ? (
         view.kind === "session" && located ? (
-          <div>
-            {backToList}
-            <NourSessionPanel
-              key={`${studentId}:${located.concept.id}`}
-              studentId={studentId}
-              concept={located.concept}
-              lecture={located.lecture}
-              onChanged={() => void loadOverview(true)}
-              onOpenPlan={(planId) => {
-                void loadOverview(true);
-                setView({ kind: "plan", planId });
-                goTo("plans");
-              }}
-            />
-          </div>
+          <NourSessionPanel
+            key={`${studentId}:${located.concept.id}`}
+            studentId={studentId}
+            concept={located.concept}
+            lecture={located.lecture}
+            onChanged={() => void loadOverview(true)}
+            onBack={() => setView({ kind: "idle" })}
+            onOpenPlan={(planId) => {
+              void loadOverview(true);
+              setView({ kind: "plan", planId });
+              goTo("plans");
+            }}
+          />
         ) : view.kind === "session" ? (
           <div className="card p-6 text-ink-600">
             هذا المفهوم لم يعد متاحاً ضمن النطاق المعتمد.

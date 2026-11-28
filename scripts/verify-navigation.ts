@@ -220,6 +220,22 @@ async function main(): Promise<void> {
   check("حراس الدخول يستعملون loginUrl (لا next بآخر مجموعة)", read("src/lib/pageGuard.ts").includes("loginUrl(nextPath)") && read("src/components/session/RouteGuard.tsx").includes("loginUrl(") && read("src/app/login/page.tsx").includes("landingPathFor("));
   check("الخروج وصفحة الدخول ينظّفان حالة التنقل", read("src/components/session/SessionProvider.tsx").includes("clearSavedNavigation()") && read("src/components/auth/LoginView.tsx").includes("clearSavedNavigation()"));
 
+  /* وضع التركيز بملء الشاشة للمحادثة والكتابة (جلسة مرشد + المساعد الدراسي) */
+  const focus = read("src/components/FocusShell.tsx");
+  const parts = read("src/components/ChatParts.tsx");
+  const nour = read("src/components/student/NourSessionPanel.tsx");
+  const studentApp = read("src/components/student/StudentApp.tsx");
+  const assistant = read("src/components/viewer/StudyAssistant.tsx");
+  const viewer = read("src/components/viewer/DocumentViewer.tsx");
+  check("FocusShell: fixed inset z-50 بارتفاع 100dvh عبر Portal ومربوط بـ visualViewport وبشريط h-12", focus.includes("fixed inset-x-0 top-0 z-50") && focus.includes("h-[100dvh]") && focus.includes("createPortal") && focus.includes("window.visualViewport") && focus.includes("h-12 shrink-0") && focus.includes("justify-between") && focus.includes("border-b"));
+  check("شريط التركيز: «رجوع للمفاهيم» واسم المفهوم وشارة الحالة فقط", focus.includes('backLabel = "رجوع للمفاهيم"') && focus.includes('data-testid="focus-back"') && focus.includes('data-testid="focus-title"') && nour.includes("<FocusShell") && nour.includes("badge={badge}") && nour.includes("onBack={onBack}"));
+  check("جلسة مرشد كلها داخل FocusShell (التحميل والبدء والمحادثة) وتُعاد حالة الجلسة من الخادم عند الرجوع", (nour.match(/shell\(/g) ?? []).length >= 3 && nour.includes("/api/student/session?studentId=") && nour.includes("DRAFTS"));
+  check("StudentApp يمرّر onBack ولا يرسم زر الرجوع القديم فوق جلسة التركيز", studentApp.includes("onBack={() => setView({ kind: \"idle\" })}") && !/\{backToList\}\s*<NourSessionPanel/.test(studentApp));
+  check("ChatComposer: textarea يتمدد 60→160px بخط 16px وEnter يرسل وShift+Enter سطر جديد وsafe-area وزر إرسال ≥48px", parts.includes("min-h-[60px]") && parts.includes("max-h-[160px]") && parts.includes("text-base") && parts.includes("event.shiftKey") && parts.includes("env(safe-area-inset-bottom)") && parts.includes("min-h-[48px] min-w-[48px]") && parts.includes('enterKeyHint="send"') && parts.includes("useLayoutEffect"));
+  check("فقاعات المحادثة: عرض 92% على الهاتف وخط 15px وleading-relaxed وتمرير تلقائي لأسفل", nour.includes("max-w-[92%]") && parts.includes("text-[15px] leading-relaxed") && nour.includes("scrollTop = list.scrollHeight") && nour.includes("space-y-3.5") && nour.includes("overflow-y-auto"));
+  check("المساعد الدراسي يستعمل ChatComposer ويطلب وضع التركيز عند onFocus مع شريط رجوع للشرائح", assistant.includes("<ChatComposer") && assistant.includes("onFocusModeChange?.(true)") && assistant.includes('backLabel="رجوع للشرائح"') && assistant.includes("<FocusBar"));
+  check("القارئ: وضع تركيز المساعد fixed z-50 بارتفاع visualViewport ويخفي الترويسة والمستند وشريط التبويب", viewer.includes("fixed inset-x-0 top-0 z-50 h-[100dvh]") && viewer.includes("useVisualViewportBox(isMobile || aiFocus)") && viewer.includes("focusing ? \"hidden\" : \"flex\"") && viewer.includes("!keyboardOpen && !focusing"));
+
   console.log(`\nالنتيجة: ${passed} نجح، ${failed} فشل`);
   fs.rmSync(dataDir, { recursive: true, force: true });
   if (failed > 0) process.exit(1);
