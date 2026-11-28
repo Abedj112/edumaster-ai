@@ -137,4 +137,21 @@ export function replyTo(draft: EduMasterDatabase, id: string, text: unknown, now
   return message;
 }
 
+/** حذف نهائي لرسالة سرية واحدة (رئيس القسم). يملأ `removable` بالمعرّف المصرَّح به؛ تُؤرشَف نسخة كاملة قبل الحذف. */
+export function deleteConfidential(draft: EduMasterDatabase, id: string, removable: Set<string>): number {
+  const message = draft.confidentialMessages.find((item) => item.id === id);
+  if (!message) throw new ApiError("الرسالة غير موجودة", 404);
+  removable.add(message.id);
+  draft.confidentialMessages = draft.confidentialMessages.filter((item) => item.id !== message.id);
+  return 1;
+}
+
+/** حذف نهائي لكل الرسائل السرية الواردة (رئيس القسم). يعيد عدد المحذوف. */
+export function deleteAllConfidential(draft: EduMasterDatabase, removable: Set<string>): number {
+  const count = draft.confidentialMessages.length;
+  for (const item of draft.confidentialMessages) removable.add(item.id);
+  draft.confidentialMessages = [];
+  return count;
+}
+
 export { confidentialProblems };

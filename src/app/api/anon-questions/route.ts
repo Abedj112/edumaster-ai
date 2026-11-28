@@ -2,7 +2,8 @@
  * الأسئلة المجهولة أثناء المحاضرة.
  *  GET  /api/anon-questions?sectionId=   المدرس فقط → أسئلة مجموعته كاملة (الأحدث أولاً) + عدد الجديد. لا يراها أي طالب.
  *  POST /api/anon-questions { sectionId, text }  (الطالب) → يرسل سؤالاً مجهولاً؛ لا يُخزَّن أي معرّف له.
- *  لا DELETE: السجل دائم (تُعلَّم الأسئلة «تمت الإجابة/تجاهل» فقط).
+ *  DELETE /api/anon-questions?sectionId=  المدرس فقط → حذف نهائي لكل أسئلة تلك المجموعة (تُؤرشَف نسخة قبل الحذف).
+ *  حذف سؤال واحد: DELETE /api/anon-questions/[id].
  */
 
 import { anonSendBody, sectionQuery } from "@/lib/schemas";
@@ -10,7 +11,7 @@ import { parseBody, parseQuery } from "@/lib/validation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { requireRole } from "@/lib/auth";
-import { submitAnonQuestion, toAnonView } from "@/lib/anonQuestions";
+import { deleteAnonQuestionsOfSection, submitAnonQuestion, toAnonView } from "@/lib/anonQuestions";
 import { fail, isRecord, json, readJsonBody } from "@/lib/http";
 import { errorResponse, guardedUpdate } from "@/lib/mutate";
 import { checkRateLimit } from "@/lib/rateLimit";
@@ -32,6 +33,24 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     .filter((item) => own.has(item.sectionId) && (!sectionId || item.sectionId === sectionId))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return json({ ok: true, questions: questions.map(toAnonView), newCount: questions.filter((item) => item.status === "new").length });
+}
+
+export async function DELETE(request: NextRequest): Promise<NextResponse> {
+  const guard = await requireRole(request, ["instructor"]);
+  if (!guard.ok) return guard.response;
+  if (guard.principal.kind !== "user" || !guard.principal.user.teacherId) return fail(403, "الحذف لحساب المدرس فقط");
+  const teacherId = guard.principal.user.teacherId;
+  const query = parseQuery(request, sectionQuery);
+  if (!query.ok) return query.response;
+  const sectionId = request.nextUrl.searchParams.get("sectionId");
+  if (!sectionId) return fail(400, "حدّد المجموعة (sectionId) لحذف أسئلتها");
+  try {
+    const removable = new Set<string>();
+    const { value, revision } = await guardedUpdate((draft) => deleteAnonQuestionsOfSection(draft, sectionId, teacherId, removable), { recomputeQa: false, removableAnonQuestionIds: removable });
+    return json({ ok: true, deleted: value, newCount: 0, revision });
+  } catch (error) {
+    return errorResponse(error, "تعذّر حذف الأسئلة");
+  }
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {

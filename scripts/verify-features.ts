@@ -168,7 +168,7 @@ async function main(): Promise<void> {
   const peerFeed = await call(anonRoute.GET, "GET", `/api/anon-questions?sectionId=${g.id}`, { cookie: sara });
   const ownFeed = await call(anonRoute.GET, "GET", `/api/anon-questions?sectionId=${g.id}`, { cookie: layan });
   check("لا يرى أي طالب الأسئلة (لا الزميل ولا الكاتب) ⇒ 403", peerFeed.status === 403 && ownFeed.status === 403 && !JSON.stringify(peerFeed.json).includes("الطابور"), [peerFeed.status, ownFeed.status]);
-  check("لا مسار حذف للأسئلة (DELETE غير موجود)", (anonRoute as Record<string, unknown>).DELETE === undefined);
+  check("حذف الأسئلة متاح لمسار المدرس فقط (يُختبر تفصيلاً في قسم الحذف أدناه)", typeof (anonRoute as Record<string, unknown>).DELETE === "function");
   const outsider = await call(anonRoute.POST, "POST", "/api/anon-questions", { cookie: ahmad, body: { sectionId: g.id, text: "سؤال من خارج المجموعة" } });
   const teacherAsk = await call(anonRoute.POST, "POST", "/api/anon-questions", { cookie: sami, body: { sectionId: g.id, text: "سؤال من المدرس" } });
   const shortText = await call(anonRoute.POST, "POST", "/api/anon-questions", { cookie: sara, body: { sectionId: g.id, text: "؟" } });
@@ -450,11 +450,52 @@ async function main(): Promise<void> {
   check("استيراد قاعدة بسجل فارغ لا يمسح الرسائل والأسئلة والإشعارات", replaced.messages.length === beforeCounts.m && replaced.anonQuestions.length === beforeCounts.a && replaced.notifications.length === beforeCounts.n);
   /* لا مسارات حذف في API الرسائل */
   const msgRoutes = messagesRoute as Record<string, unknown>;
-  check("لا توجد دالة DELETE في مسارات الرسائل والرد والرسائل المبادَرة والأسئلة المجهولة (الإشعارات وحدها لها حذف مصرَّح للطالب بإشعاراته فقط، ويُفحَص في verify:notifications)", msgRoutes.DELETE === undefined && (replyRoute as Record<string, unknown>).DELETE === undefined && (anonItemRoute as Record<string, unknown>).DELETE === undefined && (directRoute as Record<string, unknown>).DELETE === undefined && typeof (notificationsRoute as Record<string, unknown>).DELETE === "function");
+  check("لا توجد دالة DELETE في مسارات الرسائل والرد والرسائل المبادَرة (سجل المراسلات المختوم)، بينما للإشعارات (صاحبها فقط) وللأسئلة المجهولة (مدرس المجموعة فقط) حذف مصرَّح يُفحَص في verify:notifications وفي قسم الحذف أدناه", msgRoutes.DELETE === undefined && (replyRoute as Record<string, unknown>).DELETE === undefined && (directRoute as Record<string, unknown>).DELETE === undefined && typeof (anonItemRoute as Record<string, unknown>).DELETE === "function" && typeof (notificationsRoute as Record<string, unknown>).DELETE === "function");
   const srcFiles = ["src/lib/messages.ts", "src/lib/anonQuestions.ts"].map((f) => fs.readFileSync(path.join(process.cwd(), f), "utf8")).join("\n");
   check("لا دالة حذف/تقليم في منطق الرسائل والأسئلة", !/clearHandled|trimLog|trimNotifications|trimSection|deleteMessage|removeMessage/.test(srcFiles));
   const logo = fs.readFileSync(path.join(process.cwd(), "public/hebron-university-logo.png"));
   check("شعار جامعة الخليل موجود (PNG صالح)", logo.subarray(1, 4).toString() === "PNG" && logo.length > 1000);
+
+  /* ═════ أسئلة المحاضرة: حذف نهائي من المدرس مع أرشفة ═════ */
+  section("أسئلة المحاضرة: حذف نهائي (سؤال واحد وحذف الكل) مع أرشفة");
+  const anonDeleteRoute = anonItemRoute as Record<string, unknown>;
+  check("مسار حذف الأسئلة موجود الآن (DELETE على القائمة وعلى العنصر)", typeof (anonRoute as Record<string, unknown>).DELETE === "function" && typeof anonDeleteRoute.DELETE === "function");
+  const anonBefore = await call(anonRoute.GET, "GET", `/api/anon-questions?sectionId=${g.id}`, { cookie: sami });
+  const anonIds = (anonBefore.json.questions as Array<{ id: string }>).map((q) => q.id);
+  check("يوجد أسئلة متراكمة للاختبار", anonIds.length >= 2, anonIds.length);
+  const victim = anonIds[0]!;
+  const stranger = dbStart.sections.find((s) => s.teacherId !== section0.teacherId);
+  const delAnon = (id: string, cookie: string | null) => call(anonItemRoute.DELETE as never, "DELETE", `/api/anon-questions/${id}`, { cookie, context: ctx(id) });
+  check("بلا جلسة ⇒ 401 · طالب ⇒ 403 · ضمان الجودة ⇒ 403 (حذف سؤال)", (await delAnon(victim, null)).status === 401 && (await delAnon(victim, layan)).status === 403 && (await delAnon(victim, muna)).status === 403);
+  check("طالب/جودة لا يحذفون الكل ⇒ 403", (await call(anonRoute.DELETE as never, "DELETE", `/api/anon-questions?sectionId=${g.id}`, { cookie: layan })).status === 403 && (await call(anonRoute.DELETE as never, "DELETE", `/api/anon-questions?sectionId=${g.id}`, { cookie: muna })).status === 403);
+  check("لم يُحذف شيء بعد المحاولات المرفوضة", (await storage.getDatabase()).anonQuestions.length === anonIds.length);
+  check("معرّف غير موجود ⇒ 404 · معرّف ملغّم ⇒ رفض", (await delAnon("anq-does-not-exist", sami)).status === 404 && [400, 404].includes((await delAnon("a b/../c", sami)).status));
+  check("حذف الكل بلا sectionId ⇒ 400", (await call(anonRoute.DELETE as never, "DELETE", "/api/anon-questions", { cookie: sami })).status === 400);
+  if (stranger) check("حذف أسئلة مجموعة ليست للمدرس ⇒ 403 (not_your_group)", (await call(anonRoute.DELETE as never, "DELETE", `/api/anon-questions?sectionId=${stranger.id}`, { cookie: sami })).status === 403);
+  const wrongPermit = await storage.updateDatabase((d) => void (d.anonQuestions = d.anonQuestions.filter((q) => q.id !== victim)), { removableAnonQuestionIds: new Set(["anq-someone-else"]) }).then(() => null, (error: unknown) => String((error as Error).message));
+  check("التصريح بمعرّف آخر لا يفتح حذف هذا السؤال (الحارس يرفض)", !!wrongPermit && wrongPermit.includes("غير قابل للحذف"), wrongPermit);
+  const archiveDir0 = path.join(dataDir, "message-archive");
+  const archivedFiles = (prefix: string): string[] => (fs.existsSync(archiveDir0) ? fs.readdirSync(archiveDir0).filter((name) => name.startsWith(prefix)) : []);
+  const one = await delAnon(victim, sami);
+  check("المدرس يحذف سؤالاً واحداً ⇒ 200 وdeleted=1", one.status === 200 && one.json.deleted === 1 && typeof one.json.newCount === "number", one.json);
+  const afterOne = await call(anonRoute.GET, "GET", `/api/anon-questions?sectionId=${g.id}`, { cookie: sami });
+  check("اختفى السؤال وحده ولا يعود للظهور", afterOne.json.questions.length === anonIds.length - 1 && !afterOne.json.questions.some((q: { id: string }) => q.id === victim) && !(await storage.getDatabase()).anonQuestions.some((q) => q.id === victim));
+  const anonArchive = archivedFiles("deleted-anon-questions-");
+  const archivedOne = anonArchive.length === 1 ? (JSON.parse(fs.readFileSync(path.join(archiveDir0, anonArchive[0]!), "utf8")) as { anonQuestions: Array<{ id: string }> }) : { anonQuestions: [] };
+  check("أُرشفت نسخة من السؤال قبل حذفه", archivedOne.anonQuestions.length === 1 && archivedOne.anonQuestions[0]!.id === victim, anonArchive);
+  check("حذفه مرة ثانية ⇒ 404", (await delAnon(victim, sami)).status === 404);
+  check("السلامة نظيفة بعد حذف سؤال (لا فشل ختم ولا حارس)", integrity.validateDatabase(await storage.getDatabase()).errors === 0);
+  const all = await call(anonRoute.DELETE as never, "DELETE", `/api/anon-questions?sectionId=${g.id}`, { cookie: sami });
+  check("«حذف الكل» ⇒ 200 وdeleted = عدد المتبقي", all.status === 200 && all.json.deleted === anonIds.length - 1 && all.json.newCount === 0, all.json);
+  const afterAll = await call(anonRoute.GET, "GET", `/api/anon-questions?sectionId=${g.id}`, { cookie: sami });
+  check("قائمة الأسئلة فارغة في الواجهة وفي القاعدة", afterAll.json.questions.length === 0 && (await storage.getDatabase()).anonQuestions.filter((q) => q.sectionId === g.id).length === 0);
+  const archivedAllFiles = archivedFiles("deleted-anon-questions-");
+  const archivedAll = archivedAllFiles.flatMap((name) => (JSON.parse(fs.readFileSync(path.join(archiveDir0, name), "utf8")) as { anonQuestions: Array<{ id: string }> }).anonQuestions.map((q) => q.id));
+  check("أُرشفت نسخ كل المحذوف (واحد + الباقي)", archivedAll.length === anonIds.length && anonIds.every((id) => archivedAll.includes(id)), archivedAll);
+  check("حذف الكل مرة ثانية آمن (deleted=0)", (await call(anonRoute.DELETE as never, "DELETE", `/api/anon-questions?sectionId=${g.id}`, { cookie: sami })).json.deleted === 0);
+  check("إشعارات الطلبة ورسائلهم لم تتأثر بحذف الأسئلة", (await storage.getDatabase()).messages.length > 0);
+  const freshQ = await call(anonRoute.POST, "POST", "/api/anon-questions", { cookie: layan, body: { sectionId: g.id, text: "سؤال جديد بعد حذف كل الأسئلة" } });
+  check("سؤال جديد بعد الحذف الكامل يصل ويظهر عند المدرس", freshQ.status === 201 && (await call(anonRoute.GET, "GET", `/api/anon-questions?sectionId=${g.id}`, { cookie: sami })).json.questions.length === 1);
 
   section("سلامة القاعدة");
   const finalDb = await storage.getDatabase();
@@ -465,7 +506,7 @@ async function main(): Promise<void> {
   const countBefore = finalDb.messages.length;
   await storage.resetDatabase();
   const archiveDir = path.join(dataDir, "message-archive");
-  const archives = fs.existsSync(archiveDir) ? fs.readdirSync(archiveDir) : [];
+  const archives = fs.existsSync(archiveDir) ? fs.readdirSync(archiveDir).filter((name) => name.startsWith("archive-")) : [];
   const archived = archives.length > 0 ? (JSON.parse(fs.readFileSync(path.join(archiveDir, archives[0]!), "utf8")) as { messages: unknown[] }) : { messages: [] };
   check("إعادة التهيئة تكتب أرشيفاً دائماً بكل الرسائل قبل المسح", archives.length === 1 && archived.messages.length === countBefore, [archives.length, archived.messages.length, countBefore]);
 

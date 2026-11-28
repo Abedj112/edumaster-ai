@@ -46,6 +46,7 @@ import ProfileDialog from "@/components/ProfileDialog";
 import RealtimeNotifier from "@/components/RealtimeNotifier";
 import SoundToggle, { SoundButton } from "@/components/SoundToggle";
 import DeptHeadActivation from "@/components/auth/DeptHeadActivation";
+import DeptHeadRevert from "@/components/auth/DeptHeadRevert";
 import { useSession } from "@/components/session/SessionProvider";
 import { useToast } from "@/components/ui";
 import { resetGroups } from "@/components/useGroups";
@@ -309,6 +310,7 @@ function ShellInner({ children }: { children: ReactNode }) {
         {user.demo ? " · حساب تجريبي" : ""}
       </p>
       <DeptHeadActivation onDone={() => setAccountOpen(false)} />
+      <DeptHeadRevert onDone={() => setAccountOpen(false)} />
     </div>
   );
 

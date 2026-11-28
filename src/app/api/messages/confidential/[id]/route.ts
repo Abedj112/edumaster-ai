@@ -2,6 +2,7 @@
  * PATCH /api/messages/confidential/[id] — رئيس القسم فقط:
  *   { action: "read" }               يعلّم الرسالة مقروءة.
  *   { action: "reply", text }        يضيف رداً (يجده الطالب في «اسأل بسرية» بحسابه).
+ * DELETE /api/messages/confidential/[id] — رئيس القسم فقط: حذف نهائي للرسالة بعد أرشفة نسخة كاملة منها.
  * المدرس العادي: 403.
  */
 
@@ -10,7 +11,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
 import { requireRole } from "@/lib/auth";
-import { markRead, replyTo, toDeskView } from "@/lib/confidential";
+import { deleteConfidential, markRead, replyTo, toDeskView } from "@/lib/confidential";
 import { fail, json, readJsonBody } from "@/lib/http";
 import { errorResponse, guardedUpdate } from "@/lib/mutate";
 import { checkRateLimit } from "@/lib/rateLimit";
@@ -24,6 +25,31 @@ const patchSchema = z.discriminatedUnion("action", [
 ]);
 
 const idSchema = z.string().regex(/^cfm-[a-f0-9]{12}$/);
+
+export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }): Promise<NextResponse> {
+  const guard = await requireRole(request, ["dept_head"]);
+  if (!guard.ok) return guard.response;
+  if (guard.principal.kind !== "user") return fail(403, "الرسائل السرية لرئيس القسم فقط", { code: "forbidden" });
+  const limited = checkRateLimit(`confidential-desk:${guard.principal.user.id}`, 60, 60_000);
+  if (!limited.allowed) return fail(429, "طلبات كثيرة، حاول بعد قليل");
+  const { id } = await context.params;
+  const idCheck = parseIdParam(id);
+  if (!idCheck.ok) return idCheck.response;
+  if (!idSchema.safeParse(id).success) return fail(404, "الرسالة غير موجودة");
+  try {
+    const removable = new Set<string>();
+    const { value, revision } = await guardedUpdate(
+      (draft) => {
+        const deleted = deleteConfidential(draft, id, removable);
+        return { deleted, newCount: draft.confidentialMessages.filter((item) => item.status === "new").length };
+      },
+      { recomputeQa: false, removableConfidentialIds: removable },
+    );
+    return json({ ok: true, deleted: value.deleted, newCount: value.newCount, revision });
+  } catch (error) {
+    return errorResponse(error, "تعذّر حذف الرسالة");
+  }
+}
 
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   const guard = await requireRole(request, ["dept_head"]);

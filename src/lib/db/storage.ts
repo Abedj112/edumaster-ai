@@ -422,6 +422,13 @@ export interface UpdateOptions {
    * تُؤرشَف نسخة منها قبل الإخفاء؛ والرسائل تبقى في السجل المختوم (لا حذف فعلي).
    */
   archiveTeacherClearedIds?: Set<string>;
+  /**
+   * معرّفات الأسئلة المجهولة المصرَّح بحذفها نهائياً في هذا التعديل (يملؤها `mutator` نفسه): حذف المدرس لأسئلة مجموعاته.
+   * تُؤرشَف نسخة منها قبل الحذف، ويُسمح لها وحدها بتجاوز حارس «الإلحاق فقط» وتريغر القاعدة.
+   */
+  removableAnonQuestionIds?: Set<string>;
+  /** معرّفات الرسائل السرية المصرَّح بحذفها نهائياً (حذف رئيس القسم لوارده): تُؤرشَف قبل الحذف وتتجاوز الحارس وحدها. */
+  removableConfidentialIds?: Set<string>;
 }
 
 export function updateDatabase(
@@ -441,17 +448,23 @@ export function updateDatabase(
         updatedAt: new Date().toISOString(),
       };
       const removable = options.removableNotificationIds ?? new Set<string>();
-      const violations = appendOnlyViolations(current, result, removable);
+      const removableAnon = options.removableAnonQuestionIds ?? new Set<string>();
+      const removableConfidential = options.removableConfidentialIds ?? new Set<string>();
+      const violations = appendOnlyViolations(current, result, removable, { anonQuestions: removableAnon, confidentialMessages: removableConfidential });
       if (violations.length > 0) {
         throw new Error(`سجل الرسائل والأسئلة والإشعارات غير قابل للحذف أو التعديل: ${violations.slice(0, 3).join(" · ")}`);
       }
       const purged = current.notifications.filter((note) => removable.has(note.id));
+      const purgedAnon = current.anonQuestions.filter((item) => removableAnon.has(item.id) && !result.anonQuestions.some((kept) => kept.id === item.id));
+      const purgedConfidential = current.confidentialMessages.filter((item) => removableConfidential.has(item.id) && !result.confidentialMessages.some((kept) => kept.id === item.id));
       const clearedIds = options.archiveTeacherClearedIds ?? new Set<string>();
       const teacherCleared = current.messages.filter((message) => clearedIds.has(message.id));
       try {
         if (purged.length > 0) await archiveRemovedNotifications(purged);
         if (teacherCleared.length > 0) await archiveTeacherClearedNotifications(teacherCleared);
-        await persist(result, current, purged.length > 0 ? { allowPurge: true } : {});
+        if (purgedAnon.length > 0) await archiveDeletedRecords("anon-question-delete", "teacher-deleted-anon-questions", "anonQuestions", purgedAnon, "deleted-anon-questions");
+        if (purgedConfidential.length > 0) await archiveDeletedRecords("confidential-delete", "dept-head-deleted-confidential-messages", "confidentialMessages", purgedConfidential, "deleted-confidential-messages");
+        await persist(result, current, purged.length + purgedAnon.length + purgedConfidential.length > 0 ? { allowPurge: true } : {});
       } catch (error) {
         /* نسخة أخرى كتبت قبلنا (PostgreSQL متعدد النسخ): أعد قراءة الأحدث ثم أعد تنفيذ التعديل عليها. */
         if (error instanceof PgConflictError && attempt < 6) {
@@ -528,6 +541,23 @@ async function archiveRemovedNotifications(notes: StudentNotification[]): Promis
   await fs.mkdir(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   await fs.writeFile(path.join(dir, `deleted-notifications-${stamp}-${notes[0]?.id ?? "x"}.json`), JSON.stringify(payload, null, 2), { encoding: "utf8", flag: "wx" });
+}
+
+/**
+ * نسخة أرشيفية من سجلات حُذفت نهائياً بتصريح صريح (أسئلة مجهولة / رسائل سرية) قبل حذفها: ملف في `message-archive/`
+ * أو سجل في edumaster_archive. تُكتب قبل الحذف داخل التعديل نفسه، فإن فشلت الأرشفة لا يُحذف شيء.
+ */
+async function archiveDeletedRecords(kind: string, reason: string, field: "anonQuestions" | "confidentialMessages", records: Array<{ id: string }>, filePrefix: string): Promise<void> {
+  const payload = { archivedAt: new Date().toISOString(), reason, [field]: records };
+  if (state.mode === "postgres") {
+    await (await getPgStore()).archive(kind, payload);
+    return;
+  }
+  if (state.mode !== "file") return;
+  const dir = path.join(getDataDir(), "message-archive");
+  await fs.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await fs.writeFile(path.join(dir, `${filePrefix}-${stamp}-${records[0]?.id ?? "x"}.json`), JSON.stringify(payload, null, 2), { encoding: "utf8", flag: "wx" });
 }
 
 /** نسخة أرشيفية من وارد المدرس الذي أخفاه من مركز الإشعارات (قبل الإخفاء): الأصل يبقى في السجل المختوم أيضاً. */

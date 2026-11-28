@@ -3,7 +3,7 @@
  *
  * ضمان إخفاء الهوية بالتصميم: السجل المخزَّن لا يحمل أي معرّف للطالب إطلاقاً (لا studentId ولا authorId)،
  * وحدّ المعدل في الذاكرة فقط (لا يُحفظ في القاعدة). فحص السلامة يرفض أي سجل يحمل حقلاً يدل على الكاتب.
- * الأسئلة تصل إلى مدرس المجموعة وحده (لا خلاصة للزملاء)، وهي سجل دائم: لا حذف ولا تقليم، والمدرس يغيّر حالتها فقط.
+ * الأسئلة تصل إلى مدرس المجموعة وحده (لا خلاصة للزملاء)، والمدرس يغيّر حالتها أو يحذفها نهائياً (سؤالاً أو كل أسئلة مجموعة) وتُؤرشَف نسخة قبل الحذف.
  */
 
 import { randomBytes } from "node:crypto";
@@ -64,6 +64,28 @@ export function ownedAnonSection(draft: Pick<EduMasterDatabase, "sections">, sec
   if (!section) throw new ApiError("المجموعة غير موجودة", 404);
   if (section.teacherId !== teacherId) throw new ApiError("هذه المجموعة ليست مجموعتك", 403, { code: "not_your_group" });
   return section;
+}
+
+/**
+ * حذف نهائي لسؤال واحد من أسئلة مجموعة يملكها المدرس. يملأ `removable` بالمعرّف المصرَّح بحذفه؛ تُؤرشَف نسخة قبل الحذف
+ * في طبقة التخزين (بلا أي هوية لكاتب السؤال أصلاً).
+ */
+export function deleteAnonQuestion(draft: EduMasterDatabase, id: string, teacherId: ID, removable: Set<string>): number {
+  const question = draft.anonQuestions.find((item) => item.id === id);
+  if (!question) throw new ApiError("السؤال غير موجود", 404);
+  ownedAnonSection(draft, question.sectionId, teacherId);
+  removable.add(question.id);
+  draft.anonQuestions = draft.anonQuestions.filter((item) => item.id !== question.id);
+  return 1;
+}
+
+/** حذف نهائي لكل أسئلة مجموعة واحدة يملكها المدرس (كل الحالات). يعيد عدد المحذوف (0 إن لم يوجد شيء). */
+export function deleteAnonQuestionsOfSection(draft: EduMasterDatabase, sectionId: unknown, teacherId: ID, removable: Set<string>): number {
+  const section = ownedAnonSection(draft, sectionId, teacherId);
+  const doomed = draft.anonQuestions.filter((item) => item.sectionId === section.id);
+  for (const item of doomed) removable.add(item.id);
+  draft.anonQuestions = draft.anonQuestions.filter((item) => item.sectionId !== section.id);
+  return doomed.length;
 }
 
 export function setAnonStatus(draft: EduMasterDatabase, id: string, status: unknown, teacherId: ID, now: Date = new Date()): AnonQuestion {

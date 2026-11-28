@@ -296,6 +296,91 @@ async function main(): Promise<void> {
   if (saved === undefined) delete process.env.EDUMASTER_DEPT_HEAD_CODE;
   else process.env.EDUMASTER_DEPT_HEAD_CODE = saved;
 
+  /* ═════ ⑩ حذف الرسائل السرية نهائياً (رئيس القسم) ═════ */
+  section("⑩ حذف الرسائل السرية نهائياً مع أرشفة (رئيس القسم فقط)");
+  const confDelItem = confItemRoute as Record<string, unknown>;
+  check("مساران للحذف: على القائمة (الكل) وعلى العنصر", typeof (confRoute as Record<string, unknown>).DELETE === "function" && typeof confDelItem.DELETE === "function");
+  const dbBeforeDel = await storage.getDatabase();
+  const delIds = dbBeforeDel.confidentialMessages.map((m) => m.id);
+  const victimId = delIds.find((id) => dbBeforeDel.confidentialMessages.find((m) => m.id === id)?.replies.length) ?? delIds[0]!;
+  const delOne = (id: string, cookie: string | null, bearer?: string) => call(confDelItem.DELETE, "DELETE", `/api/messages/confidential/${id}`, { cookie, id, bearer });
+  const delAll = (cookie: string | null) => call((confRoute as Record<string, unknown>).DELETE, "DELETE", "/api/messages/confidential", { cookie });
+  check("بلا جلسة ⇒ 401 (حذف واحد وحذف الكل)", (await delOne(victimId, null)).status === 401 && (await delAll(null)).status === 401);
+  for (const [label, who] of [["طالب", student.token], ["طالب آخر", student2.token], ["مدرس عادي", outsider.token], ["ضمان الجودة", qa.token]] as const) {
+    check(`${label}: حذف رسالة سرية ⇒ 403 (واحد وكل الوارد)`, (await delOne(victimId, who)).status === 403 && (await delAll(who)).status === 403);
+  }
+  check("رمز الإدارة البرمجي ⇒ 403", (await delOne(victimId, null, process.env.EDUMASTER_ADMIN_TOKEN)).status === 403);
+  check("لم يُحذف شيء بعد كل المحاولات المرفوضة", (await storage.getDatabase()).confidentialMessages.length === delIds.length);
+  check("معرّف ملغّم ⇒ 404 · معرّف غير موجود ⇒ 404", (await delOne("../../etc", head.token)).status === 404 && (await delOne("cfm-000000000000", head.token)).status === 404);
+  const wrongPermit = await storage.updateDatabase((draft) => void (draft.confidentialMessages = draft.confidentialMessages.filter((m) => m.id !== victimId)), { removableConfidentialIds: new Set(["cfm-ffffffffffff"]) }).then(() => null, (error: unknown) => String((error as Error).message));
+  check("التصريح بمعرّف آخر لا يفتح حذف هذه الرسالة (الحارس يرفض)", !!wrongPermit && wrongPermit.includes("غير قابل للحذف"), wrongPermit);
+  const noPermit = await storage.updateDatabase((draft) => void (draft.confidentialMessages = [])).then(() => null, (error: unknown) => String((error as Error).message));
+  check("الحذف من الكود بلا تصريح ما زال مرفوضاً (الإلحاق فقط)", !!noPermit && noPermit.includes("غير قابل للحذف"), noPermit);
+
+  const archiveDirRoles = path.join(process.env.EDUMASTER_DATA_DIR as string, "message-archive");
+  const archivedConfidential = (): Array<{ id: string; text: string; replies: unknown[]; studentName: string }> =>
+    (fs.existsSync(archiveDirRoles) ? fs.readdirSync(archiveDirRoles).filter((name) => name.startsWith("deleted-confidential-messages-")) : []).flatMap(
+      (name) => (JSON.parse(fs.readFileSync(path.join(archiveDirRoles, name), "utf8")) as { confidentialMessages: Array<{ id: string; text: string; replies: unknown[]; studentName: string }> }).confidentialMessages,
+    );
+  const victimBefore = dbBeforeDel.confidentialMessages.find((m) => m.id === victimId)!;
+  const one = await delOne(victimId, head.token);
+  check("رئيس القسم يحذف رسالة واحدة ⇒ 200 وdeleted=1 مع عدّاد جديد", one.status === 200 && one.json.deleted === 1 && typeof one.json.newCount === "number", one.json);
+  const inboxAfterOne = await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: head.token });
+  check("اختفت من صندوقه وحدها ولا تعود", inboxAfterOne.json.messages.length === delIds.length - 1 && !inboxAfterOne.json.messages.some((m: { id: string }) => m.id === victimId));
+  check("اختفت من «رسائلي» عند الطالب أيضاً", !(await call(confRoute.GET, "GET", "/api/messages/confidential?mine=1", { cookie: student.token })).json.messages.some((m: { id: string }) => m.id === victimId));
+  const archivedOne = archivedConfidential();
+  check("أُرشفت نسخة كاملة (النص والردود واسم الطالب) قبل الحذف", archivedOne.length === 1 && archivedOne[0]!.id === victimId && archivedOne[0]!.text === victimBefore.text && archivedOne[0]!.replies.length === victimBefore.replies.length && archivedOne[0]!.studentName === victimBefore.studentName, archivedOne);
+  check("حذفها مرة ثانية ⇒ 404", (await delOne(victimId, head.token)).status === 404);
+  check("فحص السلامة نظيف بعد الحذف", integrity.validateDatabase(await storage.getDatabase()).errors === 0);
+  const allDel = await delAll(head.token);
+  check("«حذف الكل» ⇒ 200 وdeleted = عدد المتبقي وnewCount=0", allDel.status === 200 && allDel.json.deleted === delIds.length - 1 && allDel.json.newCount === 0, allDel.json);
+  const inboxAfterAll = await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: head.token });
+  check("الوارد السري فارغ في الواجهة وفي القاعدة", inboxAfterAll.json.messages.length === 0 && (await storage.getDatabase()).confidentialMessages.length === 0);
+  const archivedIds = archivedConfidential().map((m) => m.id);
+  check("أُرشفت نسخ كل المحذوف", delIds.every((id) => archivedIds.includes(id)) && archivedIds.length === delIds.length, archivedIds);
+  check("حذف الكل مرة ثانية آمن (deleted=0)", (await delAll(head.token)).json.deleted === 0);
+  check("فحص السلامة نظيف بعد حذف الكل", integrity.validateDatabase(await storage.getDatabase()).errors === 0);
+  const student4 = await googleSignIn("student.four@gmail.com", "طالب رابع", "g-student-4");
+  const afterSend = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student4.token, body: { subject: "بعد الحذف", text: "رسالة جديدة بعد حذف كل الوارد السري للتحقق." } });
+  check("رسالة جديدة بعد الحذف الكامل تصل وتظهر لرئيس القسم", afterSend.status === 201 && (await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: head.token })).json.messages.length === 1);
+
+  /* ═════ ⑪ العودة من رئيس قسم إلى دكتور عادي بلا كود ═════ */
+  section("⑪ العودة إلى دكتور عادي بلا كود (DELETE /api/auth/dept-head)");
+  delete process.env.EDUMASTER_DEPT_HEAD_CODE;
+  const revertCall = (cookie: string | null) => call(activateRoute.DELETE, "DELETE", "/api/auth/dept-head", { cookie });
+  check("الزر يظهر لرئيس قسم حقيقي ببريد الجامعة فقط", (await me(listed.token)).canRevertDeptHead === true && (await me(outsider.token)).canRevertDeptHead === false && (await me(student.token)).canRevertDeptHead === false);
+  check("بلا جلسة ⇒ 401", (await revertCall(null)).status === 401);
+  check("مدرس عادي ⇒ 403 · طالب ⇒ 403 · ضمان الجودة ⇒ 403", (await revertCall(outsider.token)).status === 403 && (await revertCall(student.token)).status === 403 && (await revertCall(qa.token)).status === 403);
+  const { NextRequest: Req } = await import("next/server");
+  const evil = await activateRoute.DELETE(new Req("http://localhost:3000/api/auth/dept-head", { method: "DELETE", headers: { host: "localhost:3000", origin: "https://evil.example", cookie: `${auth.SESSION_COOKIE}=${listed.token}` } }));
+  check("طلب من أصل غريب (CSRF) ⇒ 403 ولا تغيير", evil.status === 403 && (await storage.getDatabase()).users.find((u) => u.id === listed.user.id)?.role === "dept_head");
+  await storage.updateDatabase((draft) => void (draft.users.find((u) => u.id === outsider.user.id)!.role = "dept_head"));
+  const oddHead = await auth.userFromToken(auth.createSessionToken((await storage.getDatabase()).users.find((u) => u.id === outsider.user.id)!).token);
+  const oddToken = auth.createSessionToken(oddHead!).token;
+  const oddReply = await revertCall(oddToken);
+  check("رئيس قسم ببريد غير جامعي لا يستطيع العودة (لن يقدر على إعادة التفعيل) ⇒ 403 not_revertible", oddReply.status === 403 && oddReply.json.details?.code === "not_revertible" && (await me(oddToken)).canRevertDeptHead === false, oddReply.json);
+  await storage.updateDatabase((draft) => void (draft.users.find((u) => u.id === outsider.user.id)!.role = "instructor"));
+
+  const headTeacherId = listed.user.teacherId;
+  const reverted = await revertCall(listed.token);
+  const revertedCookie = cookieOf(reverted);
+  check("العودة ⇒ 200 والدور instructor والتوجيه /teacher", reverted.status === 200 && reverted.json.ok === true && reverted.json.user?.role === "instructor" && reverted.json.redirect === "/teacher", reverted.json);
+  check("الدور في القاعدة instructor وسجل المدرس باقٍ", (await storage.getDatabase()).users.find((u) => u.id === listed.user.id)?.role === "instructor" && (await storage.getDatabase()).users.find((u) => u.id === listed.user.id)?.teacherId === headTeacherId);
+  check("الجلسة أُعيد توقيعها فوراً بالدور الجديد (بلا خروج ودخول)", revertedCookie !== null && (await auth.userFromToken(revertedCookie))?.role === "instructor");
+  check("كوكي الجلسة HttpOnly وSameSite=Lax", reverted.headers.getSetCookie().some((line) => /HttpOnly/i.test(line) && /SameSite=lax/i.test(line)));
+  check("الجلسة القديمة (dept_head) لم تعد صالحة", (await auth.userFromToken(listed.token)) === null);
+  check("فقد صلاحية الرسائل السرية فوراً (403)", (await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: revertedCookie })).status === 403 && (await call(confItemRoute.PATCH, "PATCH", "/api/messages/confidential/cfm-aaaaaaaaaaaa", { cookie: revertedCookie, body: { action: "read" } })).status === 403);
+  check("وما زال مدرساً عادياً يصل مسارات المدرس (الأسئلة)", (await call(activateRoute.DELETE, "DELETE", "/api/auth/dept-head", { cookie: revertedCookie })).status === 403 && (await me(revertedCookie as string)).role === "instructor");
+  check("وعادت إمكانية الترقية بالكود (canActivateDeptHead)", (await me(revertedCookie as string)).canActivateDeptHead === true && (await me(revertedCookie as string)).canRevertDeptHead === false);
+  const reactivated = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: revertedCookie, body: { code: "1234" } });
+  check("الترقية مجدداً بالكود 1234 ممكنة بعد العودة ⇒ 200 dept_head", reactivated.status === 200 && reactivated.json.user?.role === "dept_head", reactivated.json);
+  const againCookie = cookieOf(reactivated);
+  check("ويعود صندوق الرسائل السرية للعمل (200)", (await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: againCookie })).status === 200);
+  const backAgain = await revertCall(againCookie);
+  check("وتتكرر العودة بنجاح (دورة كاملة)", backAgain.status === 200 && backAgain.json.user?.role === "instructor");
+  const relogin = await googleSignIn("listed.head@hebron.edu", "د. رئيس مُدرج", "g-head-1");
+  check("بريد مُدرج في EDUMASTER_DEPT_HEAD_EMAILS يعود رئيس قسم عند دخول Google جديد (سلوك موثَّق)", relogin.user.role === "dept_head");
+
   console.log(`\nالنتيجة: ${passed} نجحت، ${failed} فشلت`);
   if (failed > 0) process.exit(1);
 }

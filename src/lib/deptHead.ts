@@ -33,6 +33,14 @@ export function verifyDeptHeadCode(input: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+/**
+ * هل يستطيع رئيس القسم العودة إلى «دكتور عادي» بلا كود؟ فقط إن كان بوسعه الترقية مجدداً بعدها (حساب حقيقي ببريد الجامعة)،
+ * فلا يعلق حساب تجريبي أو بنطاق آخر في دور لا يستطيع استعادة رئاسة القسم منه.
+ */
+export function canRevertDeptHead(user: Pick<UserAccount, "role" | "email" | "demo">): boolean {
+  return user.role === "dept_head" && canActivateDeptHead({ role: "instructor", email: user.email, demo: user.demo });
+}
+
 /** هل يستحق الحساب زرّ «تفعيل صلاحية رئيس القسم»؟ مدرس حقيقي (غير تجريبي) ببريد الجامعة. */
 export function canActivateDeptHead(user: Pick<UserAccount, "role" | "email" | "demo">): boolean {
   return user.role === "instructor" && !user.demo && isUniversityEmail(user.email);

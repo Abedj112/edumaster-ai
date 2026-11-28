@@ -24,7 +24,7 @@ import path from "node:path";
 import type { NextRequest, NextResponse } from "next/server";
 
 import { ROLE_LABELS } from "@/lib/demoAccounts";
-import { canActivateDeptHead } from "@/lib/deptHead";
+import { canActivateDeptHead, canRevertDeptHead } from "@/lib/deptHead";
 import { isTeacherRole, roleAllowed } from "@/lib/roles";
 import { fail } from "@/lib/http";
 import { PERMISSION_LABELS, ROLE_PERMISSIONS } from "@/lib/permissions";
@@ -400,6 +400,7 @@ export function toAuthUser(user: UserAccount, db: EduMasterDatabase): AuthUser {
     sectionIds: sections.map((section) => section.id),
     courseIds,
     canActivateDeptHead: canActivateDeptHead(user),
+    canRevertDeptHead: canRevertDeptHead(user),
   };
 }
 

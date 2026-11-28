@@ -2,13 +2,15 @@
 
 /**
  * الرسائل الخاصة (رئيس القسم فقط): صندوق وارد برسائل الطلبة الموجَّهة إليه، واسم كل طالب ورقمه الجامعي ظاهران دائماً.
- * لا إرسال مجهول. تُعلَّم الرسالة «مقروءة» عند فتحها، ويجد الطالب الرد في حسابه.
+ * لا إرسال مجهول. تُعلَّم الرسالة «مقروءة» عند فتحها، ويجد الطالب الرد في حسابه. يحذف رئيس القسم رسالة أو كل الوارد نهائياً
+ * بتأكيد سريع (تُؤرشَف نسخة كاملة قبل الحذف)، فلا يتراكم الوارد.
  */
 
-import { CheckCheck, Inbox, Lock, Send, UserRound } from "lucide-react";
+import { Inbox, Lock, Send, UserRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "@/components/cards";
+import { DeleteAllButton, DeleteItemButton } from "@/components/DeleteControls";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { Button, Spinner, useToast } from "@/components/ui";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
@@ -25,7 +27,7 @@ function formatDate(iso: string): string {
   return new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 }
 
-function MessageCard({ message, onRead, onReply }: { message: ConfidentialDeskView; onRead: (id: string) => Promise<void>; onReply: (id: string, text: string) => Promise<boolean> }) {
+function MessageCard({ message, onRead, onReply, onDelete }: { message: ConfidentialDeskView; onRead: (id: string) => Promise<void>; onReply: (id: string, text: string) => Promise<boolean>; onDelete: (id: string) => Promise<void> }) {
   const [open, setOpen] = useState(message.status === "new");
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,7 +85,8 @@ function MessageCard({ message, onRead, onReply }: { message: ConfidentialDeskVi
               aria-label="الرد"
               data-testid="confidential-reply-text"
             />
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <DeleteItemButton testId="confidential-delete" onConfirm={() => onDelete(message.id)} />
               <Button tone="primary" small busy={busy} disabled={reply.trim().length < 2} onClick={() => void send()} data-testid="confidential-reply-send">
                 <Send className="h-3.5 w-3.5" aria-hidden />
                 إرسال الرد
@@ -155,6 +158,36 @@ export default function ConfidentialInbox() {
     [patch, toast],
   );
 
+  const onDelete = useCallback(
+    async (id: string) => {
+      try {
+        const result = await readResult<{ deleted: number }>(await apiFetch(`/api/messages/confidential/${encodeURIComponent(id)}`, { method: "DELETE" }));
+        if (!result.ok) {
+          toast.error(result.error ?? "تعذّر حذف الرسالة");
+          return;
+        }
+        setMessages((current) => (current ? current.filter((item) => item.id !== id) : current));
+        toast.success("حُذفت الرسالة نهائياً");
+      } catch {
+        toast.error("تعذّر الاتصال بالخادم");
+      }
+    },
+    [apiFetch, toast],
+  );
+  const onDeleteAll = useCallback(async () => {
+    try {
+      const result = await readResult<{ deleted: number }>(await apiFetch("/api/messages/confidential", { method: "DELETE" }));
+      if (!result.ok) {
+        toast.error(result.error ?? "تعذّر حذف الرسائل");
+        return;
+      }
+      setMessages([]);
+      toast.success(`حُذفت ${result.data?.deleted ?? 0} رسالة نهائياً`);
+    } catch {
+      toast.error("تعذّر الاتصال بالخادم");
+    }
+  }, [apiFetch, toast]);
+
   const counts = useMemo(() => {
     const list = messages ?? [];
     return { all: list.length, new: list.filter((item) => item.status === "new").length, answered: list.filter((item) => item.status === "answered").length };
@@ -196,15 +229,14 @@ export default function ConfidentialInbox() {
             {label}
           </button>
         ))}
-        <span className="ms-auto flex items-center gap-1.5 text-xs text-ink-500">
-          <CheckCheck className="h-3.5 w-3.5" aria-hidden />
-          سجل دائم لا يُحذف
+        <span className="ms-auto flex flex-wrap items-center gap-2">
+          <DeleteAllButton count={counts.all} question="حذف كل الرسائل السرية نهائياً؟" label="حذف الكل" testId="confidential-delete-all" onConfirm={onDeleteAll} />
         </span>
       </div>
       {visible.length === 0 ? (
         <EmptyState icon={Inbox} tone="violet" title={messages.length === 0 ? "لا رسائل سرية بعد" : "لا رسائل في هذا التصنيف"} text="حين يرسل طالب رسالة عبر «اسأل بسرية» ستصلك هنا فوراً، مجهولةً أو باسمه حسب اختياره." />
       ) : (
-        visible.map((message) => <MessageCard key={message.id} message={message} onRead={onRead} onReply={onReply} />)
+        visible.map((message) => <MessageCard key={message.id} message={message} onRead={onRead} onReply={onReply} onDelete={onDelete} />)
       )}
     </section>
   );

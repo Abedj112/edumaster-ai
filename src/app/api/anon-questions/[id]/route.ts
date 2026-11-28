@@ -1,5 +1,6 @@
 /**
- * PATCH /api/anon-questions/:id { status: "new"|"answered"|"dismissed" } (المدرس فقط) → يعلّم السؤال.
+ * PATCH  /api/anon-questions/:id { status: "new"|"answered"|"dismissed" } (المدرس فقط) → يعلّم السؤال.
+ * DELETE /api/anon-questions/:id (مدرس المجموعة فقط) → حذف نهائي للسؤال بعد أرشفة نسخة منه؛ لا يعود للظهور.
  */
 
 import { anonStatusBody } from "@/lib/schemas";
@@ -7,12 +8,35 @@ import { parseBody, parseIdParam } from "@/lib/validation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { requireRole } from "@/lib/auth";
-import { setAnonStatus, toAnonView } from "@/lib/anonQuestions";
+import { deleteAnonQuestion, setAnonStatus, toAnonView } from "@/lib/anonQuestions";
 import { fail, isRecord, json, readJsonBody } from "@/lib/http";
 import { errorResponse, guardedUpdate } from "@/lib/mutate";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }): Promise<NextResponse> {
+  const guard = await requireRole(request, ["instructor"]);
+  if (!guard.ok) return guard.response;
+  if (guard.principal.kind !== "user" || !guard.principal.user.teacherId) return fail(403, "الحذف لحساب المدرس فقط");
+  const teacherId = guard.principal.user.teacherId;
+  const { id } = await context.params;
+  const idCheck = parseIdParam(id);
+  if (!idCheck.ok) return idCheck.response;
+  try {
+    const removable = new Set<string>();
+    const { value, revision } = await guardedUpdate(
+      (draft) => {
+        const deleted = deleteAnonQuestion(draft, id, teacherId, removable);
+        return { deleted, newCount: draft.anonQuestions.filter((item) => item.status === "new" && draft.sections.some((section) => section.id === item.sectionId && section.teacherId === teacherId)).length };
+      },
+      { recomputeQa: false, removableAnonQuestionIds: removable },
+    );
+    return json({ ok: true, deleted: value.deleted, newCount: value.newCount, revision });
+  } catch (error) {
+    return errorResponse(error, "تعذّر حذف السؤال");
+  }
+}
 
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   const guard = await requireRole(request, ["instructor"]);

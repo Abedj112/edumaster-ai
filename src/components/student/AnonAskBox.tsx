@@ -2,7 +2,7 @@
 
 /**
  * سؤال مجهول للمدرس في المحاضرة: خانة لإرسال سؤال أثناء المحاضرة دون أن يظهر اسمك للمدرس أو لزملائك.
- * السؤال يصل إلى المدرس وحده؛ لا يرى الزملاء أي سؤال، ولا يمكن حذف الأسئلة بعد إرسالها (سجل دائم).
+ * السؤال يصل إلى المدرس وحده؛ لا يرى الزملاء أي سؤال، وللمدرس أن يعلّمها أو يحذفها نهائياً.
  */
 
 import { CheckCircle2, EyeOff, Send } from "lucide-react";
@@ -78,7 +78,7 @@ export default function AnonAskBox({ compact = false }: { compact?: boolean }) {
           <EyeOff className="h-5 w-5" aria-hidden />
           سؤال مجهول للمدرس في المحاضرة
         </h2>
-        <p className="mt-1 text-sm leading-7 text-violet-900">لا يظهر اسمك للمدرس ولا لزملائك، ولا يُحفظ ما يدل عليك. يصل سؤالك إلى المدرس وحده ولا يراه أي طالب. تُحفظ الأسئلة ولا يمكن حذفها بعد الإرسال.</p>
+        <p className="mt-1 text-sm leading-7 text-violet-900">لا يظهر اسمك للمدرس ولا لزملائك، ولا يُحفظ ما يدل عليك. يصل سؤالك إلى المدرس وحده ولا يراه أي طالب. قد يحذف المدرس الأسئلة بعد الاطلاع عليها.</p>
         <form onSubmit={submit} className="mt-3 space-y-3">
           {groups.length > 1 && !groups.some((group) => group.id === preferred) ? (
             <select value={sectionId} onChange={(event) => setSectionId(event.target.value)} className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm" aria-label="المجموعة">

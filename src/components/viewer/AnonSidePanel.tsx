@@ -2,12 +2,13 @@
 
 /**
  * لوحة جانبية بأسئلة الطلبة المجهولة أثناء عرض المحاضرة (للمدرس): مرتّبة من الأقدم إلى الأحدث، تصل لحظياً (SSE + استطلاع
- * احتياطي) ويعلّمها المدرس «أُجيب» أو «تجاهل» بنقرة. بلا أي اسم أو هوية. تعمل بجانب المحتوى بلا إخفائه.
+ * احتياطي) ويعلّمها المدرس «أُجيب» أو «تجاهل» بنقرة، أو يحذفها نهائياً (سؤالاً أو «حذف الكل») بتأكيد سريع. بلا أي اسم أو هوية. تعمل بجانب المحتوى بلا إخفائه.
  */
 
 import { CheckCheck, EyeOff, MessageCircleQuestion } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { DeleteAllButton, DeleteItemButton } from "@/components/DeleteControls";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
 import type { AnonQuestionView } from "@/lib/anonQuestions";
@@ -68,6 +69,24 @@ export default function AnonSidePanel({ sectionId, onCount }: { sectionId: strin
     }
   };
 
+  const deleteOne = async (id: string): Promise<void> => {
+    try {
+      const response = await apiFetch(`/api/anon-questions/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (response.ok) setQuestions((current) => (current ? current.filter((item) => item.id !== id) : current));
+    } finally {
+      void load();
+    }
+  };
+
+  const deleteAll = async (): Promise<void> => {
+    try {
+      const response = await apiFetch(`/api/anon-questions?sectionId=${encodeURIComponent(sectionId)}`, { method: "DELETE" });
+      if (response.ok) setQuestions([]);
+    } finally {
+      void load();
+    }
+  };
+
   const pending = useMemo(() => (questions ?? []).filter((item) => item.status === "new").sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [questions]);
 
   return (
@@ -85,6 +104,11 @@ export default function AnonSidePanel({ sectionId, onCount }: { sectionId: strin
         <EyeOff className="h-3 w-3 shrink-0" aria-hidden />
         مجهولة تماماً — تصلك لحظياً ومرتبة بالأقدم أولاً.
       </p>
+      {questions && questions.length > 0 ? (
+        <div className="flex justify-end border-b border-ink-100 px-3 py-1.5">
+          <DeleteAllButton count={questions.length} question="حذف كل أسئلة المجموعة نهائياً؟" label="حذف الكل" testId="side-delete-all" onConfirm={deleteAll} />
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {error && !questions ? (
           <p className="text-sm text-red-700" role="alert">
@@ -100,7 +124,7 @@ export default function AnonSidePanel({ sectionId, onCount }: { sectionId: strin
                 <span>{ago(question.createdAt, now)}</span>
               </div>
               <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-900">{question.text}</p>
-              <div className="mt-2 flex gap-1.5">
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <button type="button" onClick={() => void mark(question.id, "answered")} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
                   <CheckCheck className="h-3.5 w-3.5" aria-hidden />
                   أُجيب
@@ -108,6 +132,7 @@ export default function AnonSidePanel({ sectionId, onCount }: { sectionId: strin
                 <button type="button" onClick={() => void mark(question.id, "dismissed")} className="rounded-lg border border-ink-200 bg-white px-2.5 py-1 text-xs font-bold text-ink-600 hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
                   تجاهل
                 </button>
+                <DeleteItemButton testId="side-delete" label="حذف" onConfirm={() => deleteOne(question.id)} />
               </div>
             </li>
           ))}

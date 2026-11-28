@@ -21,6 +21,8 @@ export interface AuthUser {
   courseIds: ID[];
   /** يظهر زرّ «تفعيل صلاحية رئيس القسم» (مدرس ببريد الجامعة والرمز مضبوط في الخادم). */
   canActivateDeptHead: boolean;
+  /** يظهر زرّ «العودة إلى دكتور عادي» (رئيس قسم حقيقي ببريد الجامعة، فيستطيع الترقية مجدداً بالرمز). */
+  canRevertDeptHead: boolean;
 }
 
 export interface DemoAccountView {

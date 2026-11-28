@@ -2,13 +2,15 @@
 
 /**
  * أسئلة الطلبة المجهولة أثناء المحاضرة: تصل فوراً (استطلاع كل ~3 ثوانٍ) بلا أي اسم، ويعلّمها المدرس
- * «تمت الإجابة» أو «تجاهل». لا يوجد في بيانات السؤال ما يدل على كاتبه.
+ * «تمت الإجابة» أو «تجاهل»، أو يحذفها نهائياً (سؤالاً سؤالاً أو «حذف الكل» لمجموعته) بعد تأكيد سريع؛ تُؤرشَف نسخة قبل
+ * الحذف ولا يعود السؤال للظهور. لا يوجد في بيانات السؤال ما يدل على كاتبه.
  */
 
 import { CheckCheck, EyeOff, MessageCircleQuestion, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { EmptyState, SectionTitle } from "@/components/cards";
+import { DeleteAllButton, DeleteItemButton } from "@/components/DeleteControls";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { GroupPicker, GroupsGate, useTeacherGroups, pickInitialGroup, useGroupParam } from "@/components/teacher/useTeacherGroups";
 import { Button, Spinner, useToast } from "@/components/ui";
@@ -104,6 +106,39 @@ export default function AnonQuestionsPanel() {
     void load();
   };
 
+  const deleteOne = async (id: string): Promise<void> => {
+    try {
+      const result = await readResult<{ deleted: number }>(await apiFetch(`/api/anon-questions/${encodeURIComponent(id)}`, { method: "DELETE" }));
+      if (!result.ok) {
+        toast.error(result.error ?? "تعذّر حذف السؤال");
+        return;
+      }
+      setQuestions((current) => (current ? current.filter((item) => item.id !== id) : current));
+      knownIds.current?.delete(id);
+      toast.success("حُذف السؤال نهائياً");
+    } catch {
+      toast.error("تعذّر الاتصال بالخادم");
+    }
+    void load();
+  };
+
+  const deleteAll = async (): Promise<void> => {
+    try {
+      const result = await readResult<{ deleted: number }>(await apiFetch(`/api/anon-questions?sectionId=${encodeURIComponent(sectionId)}`, { method: "DELETE" }));
+      if (!result.ok) {
+        toast.error(result.error ?? "تعذّر حذف الأسئلة");
+        return;
+      }
+      setQuestions([]);
+      setFresh(new Set());
+      knownIds.current = new Set();
+      toast.success(`حُذفت ${result.data?.deleted ?? 0} سؤالاً نهائياً`);
+    } catch {
+      toast.error("تعذّر الاتصال بالخادم");
+    }
+    void load();
+  };
+
   const counts = useMemo(() => {
     const list = questions ?? [];
     return { new: list.filter((item) => item.status === "new").length, answered: list.filter((item) => item.status === "answered").length, all: list.length, handled: list.filter((item) => item.status !== "new").length };
@@ -145,9 +180,9 @@ export default function AnonQuestionsPanel() {
         <SectionTitle
           icon={MessageCircleQuestion}
           title={`الأسئلة (${counts.all})`}
-          hint="سجل دائم: تُحفظ كل الأسئلة ولا يمكن حذفها، ويمكنك تعليمها فقط."
+          hint="يمكنك تعليم السؤال أو حذفه نهائياً؛ المحذوف لا يعود للظهور (تُحفظ نسخة أرشيفية في النظام)."
         />
-        <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="تصفية الأسئلة">
+        <div className="mb-3 flex flex-wrap items-center gap-2" role="tablist" aria-label="تصفية الأسئلة">
           {FILTERS.map((item) => (
             <button
               key={item.key}
@@ -161,6 +196,8 @@ export default function AnonQuestionsPanel() {
               {item.label} <span className="ltr">({item.count})</span>
             </button>
           ))}
+          <span className="flex-1" />
+          <DeleteAllButton count={counts.all} question="حذف كل أسئلة هذه المجموعة نهائياً؟" label="حذف الكل" testId="anon-delete-all" onConfirm={deleteAll} />
         </div>
 
         {error && !questions ? (
@@ -196,7 +233,7 @@ export default function AnonQuestionsPanel() {
                       {question.status === "answered" ? <span className="chip bg-emerald-700 text-white">تمت الإجابة</span> : question.status === "dismissed" ? <span className="chip bg-ink-600 text-white">تم التجاهل</span> : null}
                       {timeAgo(question.createdAt, now)}
                     </span>
-                    <span className="flex gap-1.5">
+                    <span className="flex flex-wrap items-center gap-1.5">
                       {isNew ? (
                         <>
                           <Button small tone="success" onClick={() => void setStatus(question.id, "answered")} data-testid="anon-answered">
@@ -213,6 +250,7 @@ export default function AnonQuestionsPanel() {
                           إعادة كجديد
                         </Button>
                       )}
+                      <DeleteItemButton testId="anon-delete" onConfirm={() => deleteOne(question.id)} />
                     </span>
                   </div>
                 </li>
