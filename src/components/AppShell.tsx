@@ -419,7 +419,6 @@ function ShellInner({ children }: { children: ReactNode }) {
       <AiSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       {isTeacherRole(user.role) || user.role === "student" ? <RealtimeNotifier /> : null}
-      <FloatingWidgets suppressed={mobileOpen} onOpenMenu={hub || desktop ? undefined : openDrawer} />
     </>
   );
 
@@ -430,6 +429,7 @@ function ShellInner({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-30 border-b border-ink-200/80 bg-white/80 shadow-sm backdrop-blur-md print:hidden">
           <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 py-2 sm:px-4">
             {brand(false)}
+            <FloatingWidgets suppressed={mobileOpen} />
             <span className="flex-1" />
             {isTeacherRole(user.role) || isStudent ? <SoundButton /> : null}
             {!isStudent ? (
@@ -489,6 +489,10 @@ function ShellInner({ children }: { children: ReactNode }) {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {/* الشريط العلوي الثابت: الإشعارات وGemini (وزر القائمة على الهاتف) في أقصى بداية السطر (أعلى اليمين)، ومساحته محجوزة فلا تتداخل مع المحتوى. */}
+        <div className="pointer-events-none sticky top-0 z-40 flex h-14 shrink-0 items-center justify-start px-3 print:hidden" data-testid="top-strip">
+          <FloatingWidgets suppressed={mobileOpen} onOpenMenu={desktop ? undefined : openDrawer} />
+        </div>
         <div className="min-w-0 flex-1" key={pathname}>
           <div className="page-rise">{children}</div>
         </div>

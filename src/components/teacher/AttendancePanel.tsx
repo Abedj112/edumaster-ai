@@ -299,7 +299,7 @@ export default function AttendancePanel() {
               <Lock className="h-4 w-4 shrink-0" aria-hidden /> وضع QR مفعّل: القائمة للقراءة فقط وتتحدّث لحظياً مع كل مسح. للتعديل اليدوي بدّل إلى «التعبئة اليدوية».
             </p>
           ) : null}
-          <div className="sticky top-0 z-10 -mx-1 mb-3 rounded-2xl border border-ink-200 bg-white/95 p-3 shadow-card backdrop-blur lg:top-2">
+          <div className="sticky top-14 z-10 -mx-1 mb-3 rounded-2xl border border-ink-200 bg-white/95 p-3 shadow-card backdrop-blur lg:top-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="flex flex-wrap items-center gap-2 text-sm" aria-live="polite" data-testid="attendance-counts">
                 <span className="chip bg-emerald-600 text-white">حاضر {counts.present}</span>

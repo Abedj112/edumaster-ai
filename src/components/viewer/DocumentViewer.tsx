@@ -1,22 +1,44 @@
 "use client";
 
 /**
- * العارض المدمج للمحاضرات والشرائح والمواد (للمدرس والطالب). يعرض PDF بثلاث طرق: (١) عارض المتصفح الأصلي داخل <object> على الشاشات
- * الكبيرة — محرك المتصفح يرسم الخطوط العربية متصلة تماماً؛ (٢) عارض المنصة (pdf.js على canvas، dir=ltr) بديلاً تلقائياً للهواتف
- * أو عند تعذّر العرض المدمج؛ (٣) النص المفهرس صفحةً صفحة لأي صيغة أخرى (PPTX/DOCX/TXT/MD) أو عند فشل الأصل.
- * زر «تحميل PDF» ظاهر دائماً في الشريط، وللمدرس تنبيه صغير إن كانت المحاضرة قديمة بلا ملف أصلي محفوظ. أثناء العرض تبقى لوحة جانبية بجانب المحتوى
- * (للمدرس: أسئلة الطلبة المجهولة لحظياً مرتبة؛ للطالب: الاستطلاع المفتوح وخانة «اسأل بسرية») دون أن تخفي المحتوى.
- * يعمل بملء الشاشة مع اللوحة الجانبية، وتنقّل بلوحة المفاتيح (← التالي / → السابق في الواجهة العربية).
+ * قارئ المحاضرات والشرائح والمواد (للطالب والمدرس) بتصميم هادئ يركّز على المحتوى.
+ * - شريط علوي موحّد وبسيط: رجوع، عنوان المحاضرة، مؤشر «صفحة 3 من 15» مع سابق/تالٍ، وقائمة «المزيد ⋯» تجمع كل الأدوات الثانوية
+ *   (طريقة العرض، التكبير، التحميل، ملء الشاشة، إظهار/إخفاء لوحة المساعد) بدل نثرها على الشاشة.
+ * - الحاسوب (من 768px): المستند على خلفية رمادية هادئة وبجانبه لوحة بيضاء عريضة (480px افتراضياً، 600px عند التوسيع، أو مطويّة)
+ *   فيها تبويبان: «مساعد AI» و«أسئلة المحاضرة».
+ * - الهاتف (< 768px): قسم واحد بملء الشاشة وشريط تبويب سفلي ثابت بثلاثة أزرار كبيرة: «الشرائح» و«مساعد AI» و«أسئلة المحاضرة»،
+ *   ويتبع ارتفاع النافذة المرئي (visualViewport) فلا يختفي مربع الكتابة خلف لوحة المفاتيح.
+ * - عرض PDF بثلاث طرق: عارض المتصفح الأصلي (شاشات كبيرة)، عارض المنصة (pdf.js)، أو النص المفهرس لأي صيغة أخرى أو عند فشل الأصل.
+ * - للمدرس: أسئلة الطلبة المجهولة لحظياً في «أسئلة المحاضرة»؛ للطالب: الاستطلاع المفتوح وخانة «اسأل بسرية». تنقّل بلوحة المفاتيح (← التالي / → السابق).
  */
 
-import { ArrowRight, ChevronLeft, ChevronRight, Download, FileText, Maximize2, Minimize2, MessageCircleQuestion, Minus, PanelLeftClose, Plus, Presentation, Sparkles, TriangleAlert } from "lucide-react";
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileText,
+  FoldHorizontal,
+  Maximize2,
+  MessageCircleQuestion,
+  Minimize2,
+  Minus,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Presentation,
+  Sparkles,
+  TriangleAlert,
+  UnfoldHorizontal,
+} from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import AnonAskBox from "@/components/student/AnonAskBox";
 import PollsStudent, { useStudentPolls } from "@/components/student/PollsStudent";
-import { Button, Spinner } from "@/components/ui";
+import { Spinner } from "@/components/ui";
 import AnonSidePanel from "@/components/viewer/AnonSidePanel";
 import StudyAssistant from "@/components/viewer/StudyAssistant";
 import type { LectureListItem } from "@/app/api/lectures/route";
@@ -36,6 +58,21 @@ interface TextPage {
 }
 
 type ViewMode = "native" | "original" | "text";
+type MobileSection = "doc" | "ai" | "qa";
+
+/** ارتفاع الشريط العلوي الثابت في AppShell (h-14) الذي تبدأ تحته مساحة القراءة على الهاتف. */
+const TOP_STRIP_PX = 56;
+const MOBILE_QUERY = "(max-width: 767px)";
+
+function subscribeMobile(callback: () => void): () => void {
+  const query = window.matchMedia(MOBILE_QUERY);
+  query.addEventListener("change", callback);
+  return () => query.removeEventListener("change", callback);
+}
+
+function useIsMobile(): boolean {
+  return useSyncExternalStore(subscribeMobile, () => window.matchMedia(MOBILE_QUERY).matches, () => false);
+}
 
 /** هل يصلح عارض المتصفح الأصلي؟ شاشة كبيرة بمؤشر دقيق ومتصفح يعرض PDF مدمجاً (الهواتف تستعمل عارض المنصة). */
 function nativePdfSupported(): boolean {
@@ -78,9 +115,29 @@ function PageText({ text, slide }: { text: string; slide: boolean }) {
   );
 }
 
-export default function DocumentViewer({ lecture, sectionId, role, onClose }: { lecture: LectureListItem; sectionId: string | null; role: "teacher" | "student"; onClose: () => void }) {
+const iconButton =
+  "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-800 transition hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-40";
+
+const menuItem = "flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-start text-sm font-bold text-ink-800 hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400";
+
+export default function DocumentViewer({
+  lecture,
+  sectionId,
+  role,
+  onClose,
+  immersive = false,
+}: {
+  lecture: LectureListItem;
+  sectionId: string | null;
+  role: "teacher" | "student";
+  onClose: () => void;
+  /** وضع القراءة الكامل للطالب: تحت الشريط العلوي مباشرة بكامل الارتفاع بلا ترويسات التطبيق. */
+  immersive?: boolean;
+}) {
   const { apiFetch } = useSession();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  const isMobile = useIsMobile();
   const [pages, setPages] = useState<TextPage[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const hasPdf = lecture.format === "pdf" && lecture.hasOriginal;
@@ -91,16 +148,58 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [side, setSide] = useState(true);
+  const [wide, setWide] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [newCount, setNewCount] = useState(0);
-  const [sideTab, setSideTab] = useState<"main" | "study">("main");
+  const [sideTab, setSideTab] = useState<"main" | "study">("study");
+  const [section, setSection] = useState<MobileSection>("doc");
   const [manualPage, setManualPage] = useState(1);
+  const [viewport, setViewport] = useState<{ height: number; top: number } | null>(null);
   const polls = useStudentPolls(role === "student");
 
-  /* عند الفتح نُحضر العارض إلى أعلى الشاشة ليظهر كاملاً بما فيه اللوحة الجانبية. */
+  /* عند الفتح نُحضر القارئ إلى أعلى الشاشة ليظهر كاملاً. */
   useEffect(() => {
     rootRef.current?.scrollIntoView({ block: "start" });
   }, []);
+
+  /* الهاتف: الارتفاع المرئي الفعلي (يتقلص مع لوحة المفاتيح) كي يبقى مربع الكتابة ظاهراً. */
+  useEffect(() => {
+    if (!isMobile) {
+      setViewport(null);
+      return undefined;
+    }
+    const visual = window.visualViewport;
+    if (!visual) return undefined;
+    const update = (): void => setViewport({ height: Math.round(visual.height), top: Math.round(visual.offsetTop) });
+    update();
+    visual.addEventListener("resize", update);
+    visual.addEventListener("scroll", update);
+    return () => {
+      visual.removeEventListener("resize", update);
+      visual.removeEventListener("scroll", update);
+    };
+  }, [isMobile]);
+  const keyboardOpen = isMobile && viewport !== null && typeof window !== "undefined" && viewport.height < window.innerHeight - 140;
+
+  /* قائمة «المزيد»: تُغلق بالنقر خارجها أو Escape. */
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const onDown = (event: MouseEvent | TouchEvent): void => {
+      if (moreRef.current && event.target instanceof Node && !moreRef.current.contains(event.target)) setMoreOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("touchstart", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("touchstart", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
 
   const fileUrl = `/api/lectures/${encodeURIComponent(lecture.id)}/file`;
 
@@ -170,6 +269,7 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
   }, []);
 
   const toggleFullscreen = async () => {
+    setMoreOpen(false);
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await rootRef.current?.requestFullscreen();
@@ -178,102 +278,166 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
     }
   };
 
+  const chooseMode = (next: ViewMode): void => {
+    setMode(next);
+    setMoreOpen(false);
+  };
+
   const slide = lecture.format === "pptx";
   const current = mode === "text" ? (pages?.[page - 1] ?? null) : null;
   const hasMain = role === "teacher" ? Boolean(sectionId) : true;
-  /* المساعد الدراسي متاح للطالب والمدرس؛ اللوحة الجانبية تظهر دائماً وفيها تبويبان عند وجود اللوحة الأصلية. */
-  const hasSide = true;
-  const SideIcon = role === "teacher" ? MessageCircleQuestion : MessageCircleQuestion;
-  const activeTab: "main" | "study" = hasMain ? sideTab : "study";
+  const mainLabel = role === "teacher" ? "أسئلة الطلبة" : "أسئلة المحاضرة";
+  const activeTab: "main" | "study" = isMobile ? (section === "qa" && hasMain ? "main" : "study") : hasMain ? sideTab : "study";
+  const showDoc = isMobile ? section === "doc" : true;
+  const showSide = isMobile ? section !== "doc" : side;
   /* رقم الصفحة المحلي الذي يُرسَل للمساعد: في النص المفهرس رقم الصفحة المخزَّن (قد يبدأ من >1 ضمن نطاق الطالب)، وفي عارض المتصفح الأصلي يُدخله المستخدم يدوياً. */
   const nativeView = mode === "native";
   const studyPage = nativeView ? manualPage : mode === "text" ? (pages?.[page - 1]?.page ?? page) : page;
   const studyMax = nativeView ? lecture.pages : mode === "text" ? Math.max(...(pages?.map((entry) => entry.page) ?? [0]), 0) : total;
 
+  const rootClass = fullscreen
+    ? "h-dvh"
+    : isMobile
+      ? "fixed inset-x-0 bottom-0 z-30"
+      : immersive
+        ? "h-[calc(100dvh-3.5rem)] min-h-[28rem] scroll-mt-14"
+        : "h-[calc(100dvh-4.5rem)] min-h-[28rem] scroll-mt-16 rounded-2xl border border-ink-200";
+  const rootStyle =
+    isMobile && !fullscreen
+      ? keyboardOpen && viewport
+        ? { top: viewport.top, height: viewport.height, bottom: "auto" }
+        : viewport
+          ? { top: TOP_STRIP_PX, height: Math.max(240, viewport.height - TOP_STRIP_PX), bottom: "auto" }
+          : { top: TOP_STRIP_PX }
+      : undefined;
+
+  const sideWidth = wide ? "min(600px, 52vw)" : "min(480px, 38vw)";
+
+  const mobileTabs: Array<{ id: MobileSection; label: string; icon: typeof FileText; badge?: number }> = [
+    { id: "doc", label: "الشرائح", icon: slide ? Presentation : FileText },
+    { id: "ai", label: "مساعد AI", icon: Sparkles },
+    ...(hasMain ? [{ id: "qa" as const, label: "أسئلة المحاضرة", icon: MessageCircleQuestion, badge: role === "teacher" ? newCount : 0 }] : []),
+  ];
+
   return (
-    <div ref={rootRef} className={`flex flex-col bg-ink-50 ${fullscreen ? "h-dvh p-3" : "h-[calc(100dvh-4.5rem)] min-h-[28rem] scroll-mt-16 rounded-2xl border border-ink-200"}`} data-testid="doc-viewer">
-      <div className="flex flex-wrap items-center gap-2 border-b border-ink-200 bg-white px-3 py-2 sm:rounded-t-2xl">
-        <div className="flex min-w-0 basis-full items-center gap-2 sm:basis-0 sm:flex-1">
-          <Button small onClick={onClose} aria-label="رجوع إلى القائمة">
-            <ArrowRight className="h-4 w-4" aria-hidden />
-            <span className="hidden sm:inline">القائمة</span>
-          </Button>
-          <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-1.5 text-sm font-extrabold text-ink-900">
-              {slide ? <Presentation className="h-4 w-4 shrink-0 text-brand-600" aria-hidden /> : <FileText className="h-4 w-4 shrink-0 text-brand-600" aria-hidden />}
-              <span className="truncate">{lecture.title}</span>
-            </p>
-            <p className="truncate text-[11px] text-ink-500">
-              {FORMAT_LABEL[lecture.format] ?? lecture.format}
-              {lecture.chapter ? ` · ${lecture.chapter}` : ""}
-            </p>
-          </div>
-        </div>
-
-        {hasPdf ? (
-          <div className="inline-flex overflow-hidden rounded-lg border border-ink-200 text-xs font-bold" role="group" aria-label="طريقة العرض">
-            {nativeAvailable && !nativeFailed ? (
-              <button type="button" onClick={() => setMode("native")} aria-pressed={mode === "native"} data-testid="mode-native" className={`px-2.5 py-1.5 ${mode === "native" ? "bg-brand-600 text-white" : "bg-white text-ink-700 hover:bg-ink-50"}`}>
-                المتصفح
-              </button>
-            ) : null}
-            <button type="button" onClick={() => setMode("original")} aria-pressed={mode === "original"} data-testid="mode-canvas" className={`px-2.5 py-1.5 ${mode === "original" ? "bg-brand-600 text-white" : "bg-white text-ink-700 hover:bg-ink-50"}`}>
-              الصفحات
-            </button>
-            <button type="button" onClick={() => setMode("text")} aria-pressed={mode === "text"} data-testid="mode-text" className={`px-2.5 py-1.5 ${mode === "text" ? "bg-brand-600 text-white" : "bg-white text-ink-700 hover:bg-ink-50"}`}>
-              النص
-            </button>
-          </div>
-        ) : null}
-
-        {mode === "original" ? (
-          <div className="inline-flex items-center gap-1" role="group" aria-label="التكبير">
-            <Button small onClick={() => setZoom((value) => Math.max(0.5, +(value - 0.25).toFixed(2)))} aria-label="تصغير">
-              <Minus className="h-4 w-4" aria-hidden />
-            </Button>
-            <span className="ltr w-11 text-center text-xs font-bold text-ink-600">{Math.round(zoom * 100)}%</span>
-            <Button small onClick={() => setZoom((value) => Math.min(3, +(value + 0.25).toFixed(2)))} aria-label="تكبير">
-              <Plus className="h-4 w-4" aria-hidden />
-            </Button>
-          </div>
-        ) : null}
+    <div ref={rootRef} className={`flex flex-col overflow-hidden bg-ink-100 ${rootClass}`} style={rootStyle} data-testid="doc-viewer" data-mobile={isMobile ? "1" : "0"}>
+      {/* ───── الشريط العلوي الموحّد ───── */}
+      <header className="relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-ink-200 bg-white px-2 sm:px-3" data-testid="viewer-bar">
+        <button type="button" onClick={onClose} className={iconButton} aria-label="رجوع إلى القائمة" title="رجوع" data-testid="viewer-back">
+          <ArrowRight className="h-5 w-5" aria-hidden />
+        </button>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-extrabold text-ink-900 sm:text-base" title={lecture.title} data-testid="viewer-title">
+          {lecture.title}
+        </h2>
 
         {mode !== "native" ? (
-        <div className="inline-flex items-center gap-1" role="group" aria-label="التنقل بين الصفحات">
-          <Button small onClick={() => go(-1)} disabled={page <= 1} aria-label="السابق" data-testid="viewer-prev">
-            <ChevronRight className="h-4 w-4" aria-hidden />
-          </Button>
-          <span className="ltr min-w-14 text-center text-xs font-bold text-ink-700" data-testid="viewer-page">
-            {total > 0 ? `${page} / ${total}` : "—"}
-          </span>
-          <Button small onClick={() => go(1)} disabled={page >= total} aria-label="التالي" data-testid="viewer-next">
-            <ChevronLeft className="h-4 w-4" aria-hidden />
-          </Button>
-        </div>
+          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="التنقل بين الصفحات">
+            <button type="button" onClick={() => go(-1)} disabled={page <= 1} className={iconButton} aria-label="السابق" data-testid="viewer-prev">
+              <ChevronRight className="h-5 w-5" aria-hidden />
+            </button>
+            <span className="min-w-[4.5rem] text-center text-xs font-extrabold text-ink-800 sm:min-w-[6rem] sm:text-sm" aria-live="polite" data-testid="viewer-page">
+              {total > 0 ? (
+                <>
+                  <span className="hidden sm:inline">صفحة </span>
+                  <span className="ltr inline-block">{page}</span> من <span className="ltr inline-block">{total}</span>
+                </>
+              ) : (
+                "—"
+              )}
+            </span>
+            <button type="button" onClick={() => go(1)} disabled={page >= total} className={iconButton} aria-label="التالي" data-testid="viewer-next">
+              <ChevronLeft className="h-5 w-5" aria-hidden />
+            </button>
+          </div>
         ) : null}
 
-        {lecture.hasOriginal ? (
-          <a
-            href={fileUrl}
-            download={lecture.fileName}
-            title="تنزيل الملف الأصلي أو فتحه في عارض جهازك"
-            data-testid="viewer-download"
-            className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs font-bold text-ink-700 hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+        {/* المزيد ⋯ */}
+        <div ref={moreRef} className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setMoreOpen((value) => !value)}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            className={`${iconButton} relative w-auto gap-1 px-2.5 text-sm font-bold`}
+            data-testid="viewer-more"
           >
-            <Download className="h-3.5 w-3.5" aria-hidden />
-            <span>{lecture.format === "pdf" ? "تحميل PDF" : "تحميل الأصل"}</span>
-          </a>
-        ) : null}
-        <Button small onClick={() => void toggleFullscreen()} aria-label={fullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة"} data-testid="viewer-fullscreen">
-          {fullscreen ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
-        </Button>
-        {hasSide ? (
-          <Button small tone={side ? "primary" : "secondary"} onClick={() => setSide((value) => !value)} aria-pressed={side} aria-label={role === "teacher" ? "لوحة أسئلة الطلبة في المحاضرة" : "لوحة الأسئلة والاستطلاع"} data-testid="viewer-side-toggle">
-            {side ? <PanelLeftClose className="h-4 w-4" aria-hidden /> : <SideIcon className="h-4 w-4" aria-hidden />}
-            {role === "teacher" && newCount > 0 ? <span className="ltr rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{newCount}</span> : null}
-          </Button>
-        ) : null}
-      </div>
+            <MoreHorizontal className="h-5 w-5" aria-hidden />
+            <span className="hidden md:inline">المزيد</span>
+            {role === "teacher" && newCount > 0 ? <span className="absolute -end-1 -top-1 h-3 w-3 rounded-full bg-rose-600 ring-2 ring-white" aria-hidden /> : null}
+          </button>
+          {moreOpen ? (
+            <div role="menu" aria-label="المزيد" className="absolute end-0 top-full z-50 mt-2 w-72 max-w-[calc(100vw-1rem)] space-y-1 rounded-2xl border border-ink-200 bg-white p-2 shadow-xl" data-testid="viewer-more-menu">
+              <p className="px-3 py-1 text-xs text-ink-500">
+                {FORMAT_LABEL[lecture.format] ?? lecture.format}
+                {lecture.chapter ? ` · ${lecture.chapter}` : ""}
+                {lecture.pages > 0 ? ` · ${lecture.pages} ${slide ? "شريحة" : "صفحة"}` : ""}
+              </p>
+
+              {hasPdf ? (
+                <div role="group" aria-label="طريقة العرض" className="space-y-0.5 border-t border-ink-100 pt-1">
+                  <p className="px-3 py-1 text-xs font-extrabold text-ink-600">طريقة العرض</p>
+                  {nativeAvailable && !nativeFailed ? (
+                    <button type="button" role="menuitemradio" aria-checked={mode === "native"} onClick={() => chooseMode("native")} className={`${menuItem} ${mode === "native" ? "bg-brand-50 text-brand-900" : ""}`} data-testid="mode-native">
+                      عارض المتصفح
+                    </button>
+                  ) : null}
+                  <button type="button" role="menuitemradio" aria-checked={mode === "original"} onClick={() => chooseMode("original")} className={`${menuItem} ${mode === "original" ? "bg-brand-50 text-brand-900" : ""}`} data-testid="mode-canvas">
+                    الصفحات الأصلية
+                  </button>
+                  <button type="button" role="menuitemradio" aria-checked={mode === "text"} onClick={() => chooseMode("text")} className={`${menuItem} ${mode === "text" ? "bg-brand-50 text-brand-900" : ""}`} data-testid="mode-text">
+                    النص المستخرج
+                  </button>
+                </div>
+              ) : null}
+
+              {mode === "original" ? (
+                <div className="flex items-center justify-between gap-2 border-t border-ink-100 px-3 py-2" role="group" aria-label="التكبير">
+                  <span className="text-sm font-bold text-ink-800">التكبير</span>
+                  <span className="inline-flex items-center gap-1">
+                    <button type="button" className={iconButton} onClick={() => setZoom((value) => Math.max(0.5, +(value - 0.25).toFixed(2)))} aria-label="تصغير">
+                      <Minus className="h-4 w-4" aria-hidden />
+                    </button>
+                    <span className="ltr w-12 text-center text-xs font-bold text-ink-700">{Math.round(zoom * 100)}%</span>
+                    <button type="button" className={iconButton} onClick={() => setZoom((value) => Math.min(3, +(value + 0.25).toFixed(2)))} aria-label="تكبير">
+                      <Plus className="h-4 w-4" aria-hidden />
+                    </button>
+                  </span>
+                </div>
+              ) : null}
+
+              <div className="space-y-0.5 border-t border-ink-100 pt-1">
+                {lecture.hasOriginal ? (
+                  <a href={fileUrl} download={lecture.fileName} role="menuitem" onClick={() => setMoreOpen(false)} className={menuItem} data-testid="viewer-download" title="تنزيل الملف الأصلي أو فتحه في عارض جهازك">
+                    <Download className="h-4 w-4 shrink-0" aria-hidden />
+                    {lecture.format === "pdf" ? "تحميل PDF" : "تحميل الأصل"}
+                  </a>
+                ) : null}
+                <button type="button" role="menuitem" onClick={() => void toggleFullscreen()} className={menuItem} data-testid="viewer-fullscreen">
+                  {fullscreen ? <Minimize2 className="h-4 w-4 shrink-0" aria-hidden /> : <Maximize2 className="h-4 w-4 shrink-0" aria-hidden />}
+                  {fullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة"}
+                </button>
+                {!isMobile ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSide((value) => !value);
+                      setMoreOpen(false);
+                    }}
+                    className={menuItem}
+                    aria-pressed={side}
+                    data-testid="viewer-side-toggle"
+                  >
+                    {side ? <PanelLeftClose className="h-4 w-4 shrink-0" aria-hidden /> : <PanelLeftOpen className="h-4 w-4 shrink-0" aria-hidden />}
+                    {side ? "إخفاء لوحة المساعد" : "إظهار لوحة المساعد"}
+                    {role === "teacher" && newCount > 0 ? <span className="ltr ms-auto rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{newCount}</span> : null}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </header>
 
       {role === "teacher" && !lecture.hasOriginal ? (
         <p className="flex items-start gap-2 border-b border-amber-300 bg-amber-100 px-3 py-2 text-xs font-semibold text-amber-950" role="note" data-testid="no-original-note">
@@ -284,17 +448,18 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
         </p>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-0 lg:flex-row">
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 sm:p-4" data-testid="viewer-content">
+      {/* ───── المحتوى: المستند + اللوحة الجانبية ───── */}
+      <div className="flex min-h-0 flex-1">
+        <div className={`relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-ink-100 p-3 sm:p-6 ${showDoc ? "" : "hidden"}`} data-testid="viewer-content">
           {mode === "native" ? (
             <object data={`${fileUrl}#toolbar=1&navpanes=0&view=FitH`} type="application/pdf" aria-label={`الملف الأصلي: ${lecture.title}`} className="block h-full min-h-[28rem] w-full rounded-lg border border-ink-200 bg-white" data-testid="native-pdf">
               <div className="space-y-3 p-6 text-center text-sm text-ink-700">
                 <p>متصفحك لا يعرض ملفات PDF داخل الصفحة.</p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button small tone="primary" onClick={() => setMode("original")}>
+                  <button type="button" onClick={() => setMode("original")} className="rounded-lg bg-brand-600 px-3 py-2 text-xs font-bold text-white hover:bg-brand-700">
                     استخدم عارض المنصة
-                  </Button>
-                  <a href={fileUrl} download={lecture.fileName} className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs font-bold text-ink-700 hover:bg-ink-50">
+                  </button>
+                  <a href={fileUrl} download={lecture.fileName} className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2.5 py-2 text-xs font-bold text-ink-700 hover:bg-ink-50">
                     <Download className="h-3.5 w-3.5" aria-hidden />
                     تحميل PDF
                   </a>
@@ -323,47 +488,104 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
             <p className="p-10 text-center text-ink-500">لا يوجد محتوى لهذه الصفحة.</p>
           ) : (
             <article
-              className={`mx-auto w-full rounded-2xl bg-white shadow-card ${slide ? "flex min-h-[20rem] max-w-4xl flex-col justify-center border-t-8 border-brand-500 p-6 sm:p-10" : "max-w-3xl p-5 sm:p-8"}`}
+              className={`mx-auto w-full rounded-xl bg-white shadow-sm ring-1 ring-ink-200 ${slide ? "flex min-h-[20rem] max-w-4xl flex-col justify-center border-t-8 border-brand-500 p-6 sm:p-10" : "max-w-3xl p-5 sm:p-10"}`}
               aria-label={`${slide ? "الشريحة" : "الصفحة"} ${page}`}
               data-testid="viewer-text-page"
             >
               <PageText text={current.text} slide={slide} />
             </article>
           )}
+          {!isMobile && !side ? (
+            <button
+              type="button"
+              onClick={() => setSide(true)}
+              className="fixed bottom-5 end-5 z-30 inline-flex h-11 items-center gap-2 rounded-full bg-brand-700 px-4 text-sm font-extrabold text-white shadow-lift hover:bg-brand-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300"
+              data-testid="viewer-side-open"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden /> مساعد AI
+              {role === "teacher" && newCount > 0 ? <span className="ltr rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{newCount}</span> : null}
+            </button>
+          ) : null}
         </div>
 
-        {hasSide && side ? (
-          <aside className="flex max-h-[45dvh] min-h-0 w-full shrink-0 flex-col border-t border-ink-200 bg-white lg:max-h-none lg:w-80 lg:border-s lg:border-t-0" aria-label={role === "teacher" ? "أسئلة الطلبة والمساعد الدراسي" : "الأسئلة والاستطلاع والمساعد الدراسي"} data-testid="viewer-side">
-            {hasMain ? (
-              <div className="grid grid-cols-2 border-b border-ink-200 text-xs font-bold" role="tablist" aria-label="أقسام اللوحة الجانبية">
-                <button type="button" role="tab" aria-selected={activeTab === "main"} onClick={() => setSideTab("main")} data-testid="side-tab-main" className={`flex items-center justify-center gap-1 px-2 py-2 ${activeTab === "main" ? "border-b-2 border-brand-600 bg-brand-50 text-brand-900" : "text-ink-700 hover:bg-ink-50"}`}>
-                  <MessageCircleQuestion className="h-3.5 w-3.5" aria-hidden /> {role === "teacher" ? "أسئلة الطلبة" : "الأسئلة"}
-                  {role === "teacher" && newCount > 0 ? <span className="ltr rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{newCount}</span> : null}
+        <aside
+          className={`flex min-h-0 flex-col bg-white ${showSide ? "" : "hidden"} ${isMobile ? "w-full" : "shrink-0 border-s border-ink-200 transition-[width] duration-200"}`}
+          style={isMobile ? undefined : { width: sideWidth, minWidth: 320 }}
+          aria-label={role === "teacher" ? "أسئلة الطلبة والمساعد الدراسي" : "المساعد الدراسي وأسئلة المحاضرة"}
+          data-testid="viewer-side"
+          data-wide={wide ? "1" : "0"}
+        >
+          {!isMobile ? (
+            <div className="flex items-stretch border-b border-ink-200" data-testid="side-header">
+              {hasMain ? (
+                <div className="grid min-w-0 flex-1 grid-cols-2 text-sm font-extrabold" role="tablist" aria-label="أقسام اللوحة الجانبية">
+                  <button type="button" role="tab" aria-selected={activeTab === "study"} onClick={() => setSideTab("study")} data-testid="side-tab-study" className={`flex items-center justify-center gap-1.5 px-2 py-3 ${activeTab === "study" ? "border-b-2 border-brand-600 bg-brand-50 text-brand-900" : "text-ink-700 hover:bg-ink-50"}`}>
+                    <Sparkles className="h-4 w-4" aria-hidden /> مساعد AI
+                  </button>
+                  <button type="button" role="tab" aria-selected={activeTab === "main"} onClick={() => setSideTab("main")} data-testid="side-tab-main" className={`flex items-center justify-center gap-1.5 px-2 py-3 ${activeTab === "main" ? "border-b-2 border-brand-600 bg-brand-50 text-brand-900" : "text-ink-700 hover:bg-ink-50"}`}>
+                    <MessageCircleQuestion className="h-4 w-4" aria-hidden /> {mainLabel}
+                    {role === "teacher" && newCount > 0 ? <span className="ltr rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{newCount}</span> : null}
+                  </button>
+                </div>
+              ) : (
+                <p className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-3 text-sm font-extrabold text-ink-900">
+                  <Sparkles className="h-4 w-4 text-brand-600" aria-hidden /> مساعد AI
+                </p>
+              )}
+              <div className="flex items-center gap-1 border-s border-ink-100 px-1.5">
+                <button type="button" onClick={() => setWide((value) => !value)} className={iconButton} aria-label={wide ? "تصغير عرض اللوحة" : "توسيع اللوحة"} title={wide ? "تصغير اللوحة" : "توسيع اللوحة"} aria-pressed={wide} data-testid="side-expand">
+                  {wide ? <FoldHorizontal className="h-4 w-4" aria-hidden /> : <UnfoldHorizontal className="h-4 w-4" aria-hidden />}
                 </button>
-                <button type="button" role="tab" aria-selected={activeTab === "study"} onClick={() => setSideTab("study")} data-testid="side-tab-study" className={`flex items-center justify-center gap-1 px-2 py-2 ${activeTab === "study" ? "border-b-2 border-brand-600 bg-brand-50 text-brand-900" : "text-ink-700 hover:bg-ink-50"}`}>
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden /> المساعد
+                <button type="button" onClick={() => setSide(false)} className={iconButton} aria-label="طيّ اللوحة" title="طيّ اللوحة" data-testid="side-collapse">
+                  <PanelLeftClose className="h-4 w-4" aria-hidden />
                 </button>
               </div>
-            ) : null}
-            {/* اللوحتان تبقيان مركّبتين وتُخفى غير النشطة: عدّاد أسئلة الطلبة يستمر والمساعد لا يفقد إجابته عند التبديل. */}
-            <div className={`min-h-0 flex-1 ${activeTab === "study" ? "" : "hidden"}`} data-testid="side-study">
-              <StudyAssistant lectureId={lecture.id} page={studyPage} maxPage={studyMax} pageEditable={nativeView} onPageChange={setManualPage} />
             </div>
-            {hasMain ? (
-              <div className={`min-h-0 flex-1 flex-col ${activeTab === "main" ? "flex" : "hidden"}`} data-testid="side-main">
-                {role === "teacher" && sectionId ? (
-                  <AnonSidePanel sectionId={sectionId} onCount={setNewCount} />
-                ) : (
-                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-                    {(polls.state?.open.length ?? 0) > 0 ? <PollsStudent polls={{ ...polls, state: polls.state ? { open: polls.state.open, recent: [] } : null }} /> : null}
-                    <AnonAskBox compact />
-                  </div>
-                )}
-              </div>
-            ) : null}
-          </aside>
-        ) : null}
+          ) : null}
+
+          {/* اللوحتان تبقيان مركّبتين وتُخفى غير النشطة: عدّاد أسئلة الطلبة يستمر والمساعد لا يفقد محادثته عند التبديل. */}
+          <div className={`min-h-0 flex-1 ${activeTab === "study" ? "" : "hidden"}`} data-testid="side-study">
+            <StudyAssistant lectureId={lecture.id} page={studyPage} maxPage={studyMax} pageEditable={nativeView} onPageChange={setManualPage} />
+          </div>
+          {hasMain ? (
+            <div className={`min-h-0 flex-1 flex-col ${activeTab === "main" ? "flex" : "hidden"}`} data-testid="side-main">
+              {role === "teacher" && sectionId ? (
+                <AnonSidePanel sectionId={sectionId} onCount={setNewCount} />
+              ) : (
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+                  {(polls.state?.open.length ?? 0) > 0 ? <PollsStudent polls={{ ...polls, state: polls.state ? { open: polls.state.open, recent: [] } : null }} /> : null}
+                  <AnonAskBox compact />
+                </div>
+              )}
+            </div>
+          ) : null}
+        </aside>
       </div>
+
+      {/* ───── الهاتف: شريط تبويب سفلي ثابت بثلاثة أزرار كبيرة ───── */}
+      {isMobile && !keyboardOpen ? (
+        <nav className="grid shrink-0 border-t border-ink-200 bg-white pb-[env(safe-area-inset-bottom)]" style={{ gridTemplateColumns: `repeat(${mobileTabs.length}, minmax(0, 1fr))` }} role="tablist" aria-label="أقسام القارئ" data-testid="mobile-tabs">
+          {mobileTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = section === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSection(tab.id)}
+                data-testid={`m-tab-${tab.id}`}
+                className={`relative flex h-16 flex-col items-center justify-center gap-1 text-xs font-extrabold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-400 ${active ? "bg-brand-50 text-brand-900 shadow-[inset_0_3px_0_0] shadow-brand-600" : "text-ink-700 active:bg-ink-50"}`}
+              >
+                <Icon className="h-6 w-6" aria-hidden />
+                {tab.label}
+                {tab.badge ? <span className="ltr absolute end-3 top-2 rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{tab.badge}</span> : null}
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
     </div>
   );
 }

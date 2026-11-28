@@ -1,30 +1,34 @@
 "use client";
 
 /**
- * المساعد الدراسي داخل عارض المحاضرة: شرح الصفحة الحالية، تلخيصها، أسئلة تدريبية عليها، أو سؤال حر.
- * الإجابة تُبَثّ من الخادم (SSE) وتظهر فور وصولها كلمةً كلمة؛ تُجمَّع الأجزاء وتُرسَم مرة لكل إطار (requestAnimationFrame)
- * فلا يُعاد رسم الواجهة مع كل جزء. شرح/تلخيص/أسئلة تُحفظ أيضاً في ذاكرة الصفحة (لكل محاضرة + صفحة + نوع) فتظهر فوراً
- * عند إعادة طلب الصفحة نفسها بلا أي استدعاء، ويُلغى الطلب الجاري عند تغيير الصفحة أو إغلاق العارض.
- * أثناء كويز جارٍ يُعطَّل المساعد (نزاهة الاختبار) كما يُخفى زر Gemini.
+ * المساعد الدراسي (محادثة) داخل قارئ المحاضرة: شرح الصفحة الحالية، تلخيصها، أسئلة متوقعة عليها، أو سؤال حر.
+ * - الإجابة تُبَثّ من الخادم (SSE) وتظهر فور وصولها كلمةً كلمة؛ تُجمَّع الأجزاء وتُرسَم مرة لكل إطار (requestAnimationFrame).
+ * - منطقة الرسائل تأخذ كل الارتفاع المتاح بخط 15px وتباعد مريح، وتبقى أزرار الاختصار ومربع الكتابة مثبّتة أسفل اللوحة
+ *   (على الهاتف يراعي الارتفاع المرئي ولوحة المفاتيح عبر الحاوية الأم ويضيف هامش safe-area السفلي).
+ * - كاش مزدوج للإجابات: ذاكرة الصفحة (Map) + sessionStorage (مفتاحه يتضمن معرّف المستخدم لئلا يتسرب نص بين حسابين في التبويب نفسه)،
+ *   فيظهر الرد في 0ms عند التنقل بين الصفحات والعودة إليها، دون أي استدعاء. كاش الخادم إضافي.
+ * - تغيير الصفحة أو إغلاق القارئ يلغي الطلب الجاري؛ أثناء كويز جارٍ يُعطَّل المساعد (نزاهة الاختبار).
  */
 
-import { BookOpenCheck, FileQuestion, ListChecks, Send, Sparkles, Square } from "lucide-react";
+import { BookOpenCheck, FileQuestion, ListChecks, Send, Sparkles, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { useSession } from "@/components/session/SessionProvider";
-import { Button, Spinner } from "@/components/ui";
+import { Spinner } from "@/components/ui";
 import { isExamActive, subscribeExam } from "@/lib/examGuard";
 import { streamStudy, type StudyKindClient, type StudyMeta } from "@/lib/studyStream";
 
 const KIND_LABEL: Record<StudyKindClient, string> = {
   explain: "شرح الصفحة",
   summarize: "ملخص الصفحة",
-  questions: "أسئلة تدريبية",
-  ask: "إجابة سؤالك",
+  questions: "أسئلة متوقعة",
+  ask: "سؤالك",
 };
 
 const CLIENT_CACHE_TTL_MS = 30 * 60_000;
 const CLIENT_CACHE_MAX = 60;
+const STORAGE_PREFIX = "edumaster.study.v1:";
+const HISTORY_MAX = 30;
 
 interface CachedAnswer {
   text: string;
@@ -32,17 +36,63 @@ interface CachedAnswer {
   at: number;
 }
 
-/** ذاكرة الصفحة على جهة المتصفح (تعيش ما دامت الصفحة مفتوحة). */
+/** ذاكرة الصفحة (تعيش ما دامت الصفحة مفتوحة) — الطبقة الأولى من الكاش. */
 const answerCache = new Map<string, CachedAnswer>();
 
-function cacheGet(key: string): CachedAnswer | null {
-  const hit = answerCache.get(key);
-  if (!hit) return null;
-  if (Date.now() - hit.at > CLIENT_CACHE_TTL_MS) {
-    answerCache.delete(key);
+function isCachedAnswer(value: unknown): value is CachedAnswer {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.text === "string" && typeof record.at === "number" && (record.meta === null || typeof record.meta === "object");
+}
+
+function storageOf(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
+  } catch {
     return null;
   }
-  return hit;
+}
+
+function cacheGet(key: string): CachedAnswer | null {
+  const memory = answerCache.get(key);
+  if (memory) {
+    if (Date.now() - memory.at <= CLIENT_CACHE_TTL_MS) return memory;
+    answerCache.delete(key);
+  }
+  const store = storageOf();
+  if (!store) return null;
+  try {
+    const raw = store.getItem(STORAGE_PREFIX + key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isCachedAnswer(parsed) || Date.now() - parsed.at > CLIENT_CACHE_TTL_MS) {
+      store.removeItem(STORAGE_PREFIX + key);
+      return null;
+    }
+    answerCache.set(key, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function pruneStorage(store: Storage): void {
+  const entries: Array<{ key: string; at: number }> = [];
+  for (let index = 0; index < store.length; index += 1) {
+    const key = store.key(index);
+    if (!key || !key.startsWith(STORAGE_PREFIX)) continue;
+    let at = 0;
+    try {
+      const parsed: unknown = JSON.parse(store.getItem(key) ?? "null");
+      at = isCachedAnswer(parsed) ? parsed.at : 0;
+    } catch {
+      at = 0;
+    }
+    entries.push({ key, at });
+  }
+  if (entries.length <= CLIENT_CACHE_MAX) return;
+  entries.sort((a, b) => a.at - b.at);
+  for (const entry of entries.slice(0, entries.length - CLIENT_CACHE_MAX)) store.removeItem(entry.key);
 }
 
 function cachePut(key: string, value: CachedAnswer): void {
@@ -53,13 +103,28 @@ function cachePut(key: string, value: CachedAnswer): void {
     if (oldest.done) break;
     answerCache.delete(oldest.value);
   }
+  const store = storageOf();
+  if (!store) return;
+  try {
+    store.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+    pruneStorage(store);
+  } catch {
+    /* الحصة ممتلئة أو التخزين ممنوع: تكفي ذاكرة الصفحة */
+  }
+}
+
+/** بصمة قصيرة لنص السؤال (djb2) لاستعمالها في مفتاح الكاش. */
+function shortHash(value: string): string {
+  let hash = 5381;
+  for (let index = 0; index < value.length; index += 1) hash = ((hash << 5) + hash + value.charCodeAt(index)) | 0;
+  return (hash >>> 0).toString(36);
 }
 
 /** عرض نص خفيف: قوائم «-» وأرقام و**خط عريض**، بلا HTML خام. */
 function LiteText({ text }: { text: string }) {
   const lines = useMemo(() => text.replace(/\r/g, "").split("\n"), [text]);
   return (
-    <div className="space-y-1.5 text-sm leading-7 text-ink-800">
+    <div className="space-y-2 text-[15px] leading-7 text-ink-900">
       {lines.map((line, index) => {
         const content = line.trim();
         if (!content) return null;
@@ -71,15 +136,15 @@ function LiteText({ text }: { text: string }) {
         );
         if (bullet) {
           return (
-            <p key={index} className="flex gap-2 ps-1">
-              <span aria-hidden className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
+            <p key={index} className="flex gap-2.5 ps-1">
+              <span aria-hidden className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-600" />
               <span className="min-w-0 break-words">{parts}</span>
             </p>
           );
         }
         if (numbered) {
           return (
-            <p key={index} className="flex gap-2 ps-1">
+            <p key={index} className="flex gap-2.5 ps-1">
               <span className="ltr shrink-0 font-extrabold text-brand-700">{numbered[1]}.</span>
               <span className="min-w-0 break-words">{parts}</span>
             </p>
@@ -95,6 +160,19 @@ function LiteText({ text }: { text: string }) {
   );
 }
 
+type MessageStatus = "streaming" | "done" | "stopped" | "error";
+
+interface ChatMessage {
+  id: number;
+  kind: StudyKindClient;
+  page: number;
+  question: string | null;
+  text: string;
+  meta: StudyMeta | null;
+  status: MessageStatus;
+  error: string | null;
+}
+
 export interface StudyAssistantProps {
   lectureId: string;
   /** الصفحة المحلية الحالية. */
@@ -106,28 +184,42 @@ export interface StudyAssistantProps {
   onPageChange?: (page: number) => void;
 }
 
+function badgeOf(meta: StudyMeta | null): { label: string; tone: string } | null {
+  if (!meta) return null;
+  if (meta.source === "cache" || meta.cached) return { label: "فوري من الذاكرة", tone: "bg-emerald-100 text-emerald-900" };
+  if (meta.source === "local") return { label: "المحرك المحلي", tone: "bg-amber-100 text-amber-900" };
+  return { label: "الذكاء الاصطناعي", tone: "bg-brand-100 text-brand-900" };
+}
+
 export default function StudyAssistant({ lectureId, page, maxPage, pageEditable = false, onPageChange }: StudyAssistantProps) {
-  const { apiFetch } = useSession();
+  const { apiFetch, user } = useSession();
+  const userId = user?.id ?? "anon";
   const examActive = useSyncExternalStore(subscribeExam, isExamActive, () => false);
-  const [kind, setKind] = useState<StudyKindClient | null>(null);
-  const [shownPage, setShownPage] = useState(page);
-  const [text, setText] = useState("");
-  const [meta, setMeta] = useState<StudyMeta | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [streaming, setStreaming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const activeIdRef = useRef<number | null>(null);
+  const idRef = useRef(0);
   const pendingRef = useRef("");
   const frameRef = useRef<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickRef = useRef(true);
+
+  const working = messages.some((message) => message.status === "streaming");
+
+  const patch = useCallback((id: number, change: (message: ChatMessage) => ChatMessage) => {
+    setMessages((list) => list.map((message) => (message.id === id ? change(message) : message)));
+  }, []);
 
   const flush = useCallback(() => {
     frameRef.current = null;
     const chunk = pendingRef.current;
-    if (!chunk) return;
+    const id = activeIdRef.current;
+    if (!chunk || id === null) return;
     pendingRef.current = "";
-    setText((current) => current + chunk);
-  }, []);
+    patch(id, (message) => ({ ...message, text: message.text + chunk }));
+  }, [patch]);
 
   const queueDelta = useCallback(
     (chunk: string) => {
@@ -147,65 +239,83 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
     pendingRef.current = "";
   }, []);
 
-  /* تغيير الصفحة أو المحاضرة يلغي الطلب الجاري ويصفّر العرض؛ الإغلاق يلغيه كذلك. */
+  /* تغيير المحاضرة يمسح المحادثة؛ تغيير الصفحة يوقف الطلب الجاري فقط (تبقى الإجابات السابقة مع رقم صفحتها). */
   useEffect(() => {
     cancel();
-    setBusy(false);
-    setStreaming(false);
-    setKind(null);
-    setText("");
-    setMeta(null);
-    setError(null);
-    setShownPage(page);
-  }, [lectureId, page, cancel]);
+    activeIdRef.current = null;
+    setMessages([]);
+    setNotice(null);
+  }, [lectureId, cancel]);
+
+  useEffect(() => {
+    const id = activeIdRef.current;
+    if (id !== null && controllerRef.current) {
+      cancel();
+      activeIdRef.current = null;
+      setMessages((list) => list.flatMap((message) => (message.id === id ? (message.text ? [{ ...message, status: "stopped" as const }] : []) : [message])));
+    }
+    setNotice(null);
+  }, [page, cancel]);
+
   useEffect(() => cancel, [cancel]);
+
+  /* التمرير التلقائي للأسفل ما لم يتصفح المستخدم رسائل أقدم. */
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (box && stickRef.current) box.scrollTop = box.scrollHeight;
+  }, [messages]);
+
+  const onScroll = (): void => {
+    const box = scrollRef.current;
+    if (box) stickRef.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  };
 
   const run = useCallback(
     async (next: StudyKindClient, asked?: string) => {
       if (page < 1 || (maxPage > 0 && page > maxPage)) {
-        setError("اختر رقم صفحة صحيحاً أولاً.");
+        setNotice("اختر رقم صفحة صحيحاً أولاً.");
         return;
       }
+      setNotice(null);
       cancel();
-      setKind(next);
-      setShownPage(page);
-      setError(null);
-      setMeta(null);
-      setText("");
-      const cacheKey = next === "ask" ? null : `${lectureId}|${page}|${next}`;
-      const hit = cacheKey ? cacheGet(cacheKey) : null;
+      stickRef.current = true;
+      const id = (idRef.current += 1);
+      activeIdRef.current = id;
+      const normalizedQuestion = asked ? asked.replace(/\s+/g, " ").trim().slice(0, 400) : null;
+      const cacheKey = `${userId}|${lectureId}|${page}|${next}${normalizedQuestion ? `|${shortHash(normalizedQuestion.toLowerCase())}` : ""}`;
+      const base: ChatMessage = { id, kind: next, page, question: normalizedQuestion, text: "", meta: null, status: "streaming", error: null };
+
+      const hit = cacheGet(cacheKey);
       if (hit) {
-        setText(hit.text);
-        setMeta(hit.meta ? { ...hit.meta, source: "cache", cached: true } : null);
-        setBusy(false);
-        setStreaming(false);
+        activeIdRef.current = null;
+        const cachedMeta = hit.meta ? { ...hit.meta, source: "cache" as const, cached: true } : null;
+        setMessages((list) => [...list, { ...base, text: hit.text, meta: cachedMeta, status: "done" as const }].slice(-HISTORY_MAX));
         return;
       }
+
+      setMessages((list) => [...list, base].slice(-HISTORY_MAX));
       const controller = new AbortController();
       controllerRef.current = controller;
-      setBusy(true);
-      setStreaming(true);
       let collected = "";
       let lastMeta: StudyMeta | null = null;
       let failed = false;
       try {
         await streamStudy(
           apiFetch,
-          { lectureId, page, kind: next, ...(asked ? { question: asked } : {}) },
+          { lectureId, page, kind: next, ...(normalizedQuestion ? { question: normalizedQuestion } : {}) },
           {
             onMeta: (value) => {
               lastMeta = value;
-              setMeta(value);
+              patch(id, (message) => ({ ...message, meta: value }));
             },
             onDelta: (chunk) => {
               collected += chunk;
-              setBusy(false);
               queueDelta(chunk);
             },
             onDone: () => undefined,
             onError: (message) => {
               failed = true;
-              setError(message);
+              patch(id, (current) => ({ ...current, error: message }));
             },
           },
           controller.signal,
@@ -216,84 +326,178 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
         }
         const rest = pendingRef.current;
         pendingRef.current = "";
-        if (rest) setText((current) => current + rest);
+        if (rest) patch(id, (message) => ({ ...message, text: message.text + rest }));
+        patch(id, (message) => ({ ...message, status: failed ? "error" : "done" }));
         const metaFinal = lastMeta as StudyMeta | null;
-        if (cacheKey && !failed && metaFinal?.source !== "local" && collected.trim().length >= 20) cachePut(cacheKey, { text: collected, meta: metaFinal, at: Date.now() });
+        if (!failed && metaFinal?.source !== "local" && collected.trim().length >= 20) cachePut(cacheKey, { text: collected, meta: metaFinal, at: Date.now() });
       } catch (reason) {
         if (controller.signal.aborted) return;
-        setError(reason instanceof Error ? reason.message : "تعذّر الاتصال بالمساعد الدراسي");
+        patch(id, (message) => ({ ...message, status: "error", error: reason instanceof Error ? reason.message : "تعذّر الاتصال بالمساعد الدراسي" }));
       } finally {
         if (controllerRef.current === controller) {
           controllerRef.current = null;
-          setBusy(false);
-          setStreaming(false);
+          activeIdRef.current = null;
         }
       }
     },
-    [apiFetch, cancel, lectureId, maxPage, page, queueDelta],
+    [apiFetch, cancel, lectureId, maxPage, page, patch, queueDelta, userId],
   );
 
   const stop = (): void => {
+    const id = activeIdRef.current;
     cancel();
-    setBusy(false);
-    setStreaming(false);
+    activeIdRef.current = null;
+    if (id !== null) setMessages((list) => list.flatMap((message) => (message.id === id ? (message.text ? [{ ...message, status: "stopped" as const }] : []) : [message])));
+  };
+
+  const clear = (): void => {
+    cancel();
+    activeIdRef.current = null;
+    setMessages([]);
+    setNotice(null);
   };
 
   const submitQuestion = (): void => {
     const value = question.trim();
-    if (value.length < 2) return;
+    if (value.length < 2 || working) return;
+    setQuestion("");
     void run("ask", value);
   };
 
-  const badge = meta ? (meta.source === "cache" || meta.cached ? "فوري من الذاكرة" : meta.source === "local" ? "المحرك المحلي" : "الذكاء الاصطناعي") : null;
-  const working = busy || streaming;
-
   if (examActive) {
     return (
-      <p className="m-3 rounded-lg border border-amber-300 bg-amber-100 p-3 text-xs font-bold text-amber-950" role="status" data-testid="study-locked">
+      <p className="m-3 rounded-lg border border-amber-300 bg-amber-100 p-3 text-sm font-bold text-amber-950" role="status" data-testid="study-locked">
         المساعد الدراسي متوقف أثناء الكويز المباشر.
       </p>
     );
   }
 
+  const shortcuts: Array<{ kind: StudyKindClient; label: string; icon: typeof BookOpenCheck; testId: string }> = [
+    { kind: "explain", label: "اشرح الصفحة", icon: BookOpenCheck, testId: "study-explain" },
+    { kind: "summarize", label: "لخّص", icon: ListChecks, testId: "study-summarize" },
+    { kind: "questions", label: "أسئلة متوقعة", icon: FileQuestion, testId: "study-questions" },
+  ];
+
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="study-panel">
-      <div className="space-y-2 border-b border-ink-200 p-3">
-        <p className="flex items-center gap-1.5 text-sm font-extrabold text-ink-900">
-          <Sparkles className="h-4 w-4 text-brand-600" aria-hidden /> المساعد الدراسي
-        </p>
+    <div className="flex h-full min-h-0 flex-col bg-white" data-testid="study-panel">
+      <div className="flex items-center gap-2 border-b border-ink-100 px-3 py-2">
+        <Sparkles className="h-4 w-4 shrink-0 text-brand-600" aria-hidden />
+        <p className="text-sm font-extrabold text-ink-900">المساعد الدراسي</p>
+        <span className="flex-1" />
         {pageEditable ? (
-          <label className="flex items-center gap-2 text-xs font-bold text-ink-700">
-            رقم الصفحة
+          <label className="flex items-center gap-1.5 text-xs font-bold text-ink-700">
+            الصفحة
             <input
               type="number"
               min={1}
               {...(maxPage > 0 ? { max: maxPage } : {})}
               value={page}
               onChange={(event) => onPageChange?.(Math.max(1, Math.floor(Number(event.target.value) || 1)))}
-              className="ltr w-20 rounded-lg border border-ink-300 bg-white px-2 py-1 text-center text-sm"
+              className="ltr h-8 w-16 rounded-lg border border-ink-300 bg-white px-2 text-center text-sm"
               data-testid="study-page-input"
             />
             {maxPage > 0 ? <span className="ltr text-ink-500">/ {maxPage}</span> : null}
           </label>
         ) : (
           <p className="text-xs text-ink-600">
-            الصفحة الحالية: <span className="ltr font-extrabold text-ink-900" data-testid="study-page">{page}</span>
+            الصفحة <span className="ltr font-extrabold text-ink-900" data-testid="study-page">{page}</span>
           </p>
         )}
-        <div className="grid grid-cols-3 gap-1.5">
-          <Button small tone={kind === "explain" ? "primary" : "secondary"} onClick={() => void run("explain")} disabled={working} data-testid="study-explain">
-            <BookOpenCheck className="h-3.5 w-3.5" aria-hidden /> اشرح
-          </Button>
-          <Button small tone={kind === "summarize" ? "primary" : "secondary"} onClick={() => void run("summarize")} disabled={working} data-testid="study-summarize">
-            <ListChecks className="h-3.5 w-3.5" aria-hidden /> لخّص
-          </Button>
-          <Button small tone={kind === "questions" ? "primary" : "secondary"} onClick={() => void run("questions")} disabled={working} data-testid="study-questions">
-            <FileQuestion className="h-3.5 w-3.5" aria-hidden /> أسئلة
-          </Button>
+        {messages.length > 0 ? (
+          <button type="button" onClick={clear} disabled={working} aria-label="مسح المحادثة" title="مسح المحادثة" className="rounded-lg p-1.5 text-ink-500 hover:bg-ink-100 hover:text-ink-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:opacity-40" data-testid="study-clear">
+            <Trash2 className="h-4 w-4" aria-hidden />
+          </button>
+        ) : null}
+      </div>
+
+      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:min-h-[450px]" aria-live="polite" aria-busy={working} data-testid="study-output">
+        {messages.length === 0 ? (
+          <div className="flex h-full min-h-[10rem] flex-col items-center justify-center gap-3 px-4 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
+              <Sparkles className="h-6 w-6" aria-hidden />
+            </span>
+            <p className="max-w-xs text-sm leading-7 text-ink-700">اطلب شرح الصفحة أو تلخيصها أو أسئلة متوقعة عليها، أو اكتب سؤالك. تُبنى الإجابة من الصفحات المتاحة لك فقط.</p>
+          </div>
+        ) : (
+          <ol className="space-y-5">
+            {messages.map((message) => {
+              const badge = badgeOf(message.meta);
+              const waiting = message.status === "streaming" && !message.text;
+              return (
+                <li key={message.id} className="space-y-2" data-testid="study-message">
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex max-w-full items-center rounded-2xl bg-brand-700 px-3 py-1.5 text-sm font-bold leading-6 text-white">
+                      <span className="break-words">{message.question ?? KIND_LABEL[message.kind]}</span>
+                    </span>
+                    <span className="ltr text-xs text-ink-500">ص {message.page}</span>
+                  </p>
+                  <div className="rounded-2xl rounded-ss-sm border border-ink-200 bg-ink-50 p-3.5">
+                    {waiting ? (
+                      <p className="flex items-center gap-2 text-sm text-ink-700" role="status">
+                        <Spinner className="h-4 w-4" /> جارٍ التحضير…
+                      </p>
+                    ) : null}
+                    {message.text ? (
+                      <div data-testid="study-answer">
+                        <LiteText text={message.text} />
+                        {message.status === "streaming" ? <span className="ms-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-brand-600 align-middle" aria-hidden /> : null}
+                      </div>
+                    ) : null}
+                    {message.status === "stopped" ? <p className="mt-2 text-xs font-bold text-ink-500">أُوقفت الإجابة.</p> : null}
+                    {message.meta?.warnings.map((warning) => (
+                      <p key={warning} className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs leading-5 text-amber-950" data-testid="study-warning">
+                        {warning}
+                      </p>
+                    ))}
+                    {message.error ? (
+                      <p className="mt-2 rounded-lg bg-red-700 p-2.5 text-sm font-bold text-white" role="alert" data-testid="study-error">
+                        {message.error}
+                      </p>
+                    ) : null}
+                    {badge || (message.meta && message.meta.pages.length > 0) ? (
+                      <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-ink-500">
+                        {badge ? (
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${badge.tone}`} data-testid="study-badge">
+                            {badge.label}
+                          </span>
+                        ) : null}
+                        {message.meta && message.meta.pages.length > 0 ? <span>المصدر: صفحات {message.meta.pages.join("، ")}</span> : null}
+                      </p>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+
+      <div className="space-y-2 border-t border-ink-200 bg-white px-3 pb-3 pt-2.5">
+        {notice ? (
+          <p className="rounded-lg bg-amber-100 px-2.5 py-1.5 text-xs font-bold text-amber-950" role="status">
+            {notice}
+          </p>
+        ) : null}
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2" role="group" aria-label="اختصارات سريعة">
+          {shortcuts.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.kind}
+                type="button"
+                onClick={() => void run(item.kind)}
+                disabled={working}
+                data-testid={item.testId}
+                className="inline-flex h-10 min-w-0 items-center justify-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-1.5 text-xs font-bold sm:gap-1.5 sm:px-3 sm:text-sm text-brand-900 transition hover:bg-brand-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
         </div>
         <form
-          className="flex items-center gap-1.5"
+          className="flex items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             submitQuestion();
@@ -306,59 +510,20 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
             aria-label="سؤالك للمساعد الدراسي"
             maxLength={400}
             disabled={working}
-            className="min-w-0 flex-1 rounded-lg border border-ink-300 bg-white px-2.5 py-1.5 text-sm placeholder:text-ink-500 disabled:opacity-60"
+            enterKeyHint="send"
+            className="h-11 min-w-0 flex-1 rounded-xl border border-ink-300 bg-white px-3 text-[15px] placeholder:text-ink-500 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-60"
             data-testid="study-ask-input"
           />
-          <Button small tone="primary" type="submit" disabled={working || question.trim().length < 2} aria-label="إرسال السؤال" data-testid="study-ask-send">
-            <Send className="h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden />
-          </Button>
+          {working ? (
+            <button type="button" onClick={stop} aria-label="إيقاف الإجابة" title="إيقاف" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink-800 text-white hover:bg-ink-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400" data-testid="study-stop">
+              <Square className="h-4 w-4" aria-hidden />
+            </button>
+          ) : (
+            <button type="submit" disabled={question.trim().length < 2} aria-label="إرسال السؤال" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white transition hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-50" data-testid="study-ask-send">
+              <Send className="h-4 w-4 rtl:-scale-x-100" aria-hidden />
+            </button>
+          )}
         </form>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto p-3" aria-live="polite" aria-busy={working} data-testid="study-output">
-        {!kind ? (
-          <p className="text-xs leading-6 text-ink-600">اختر «اشرح» أو «لخّص» أو «أسئلة» للصفحة الحالية، أو اكتب سؤالك. تُبنى الإجابة من الصفحات المتاحة لك فقط.</p>
-        ) : (
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-extrabold text-ink-900">
-                {KIND_LABEL[kind]} <span className="ltr text-ink-500">· ص {shownPage}</span>
-              </p>
-              {badge ? (
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${meta?.source === "cache" ? "bg-emerald-100 text-emerald-900" : meta?.source === "local" ? "bg-amber-100 text-amber-900" : "bg-brand-100 text-brand-900"}`} data-testid="study-badge">
-                  {badge}
-                </span>
-              ) : null}
-              {working ? (
-                <Button small onClick={stop} aria-label="إيقاف الإجابة" data-testid="study-stop">
-                  <Square className="h-3 w-3" aria-hidden /> إيقاف
-                </Button>
-              ) : null}
-            </div>
-            {busy && !text ? (
-              <p className="flex items-center gap-2 text-xs text-ink-600" role="status">
-                <Spinner className="h-3.5 w-3.5" /> جارٍ التحضير…
-              </p>
-            ) : null}
-            {text ? (
-              <div data-testid="study-answer">
-                <LiteText text={text} />
-                {streaming ? <span className="ms-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-brand-600 align-middle" aria-hidden /> : null}
-              </div>
-            ) : null}
-            {meta?.warnings.map((warning) => (
-              <p key={warning} className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] leading-5 text-amber-950" data-testid="study-warning">
-                {warning}
-              </p>
-            ))}
-            {meta && meta.pages.length > 0 ? <p className="text-[10px] text-ink-500">المصدر: صفحات {meta.pages.join("، ")} من هذه المحاضرة.</p> : null}
-            {error ? (
-              <p className="rounded-lg bg-red-700 p-2 text-xs font-bold text-white" role="alert" data-testid="study-error">
-                {error}
-              </p>
-            ) : null}
-          </div>
-        )}
       </div>
     </div>
   );

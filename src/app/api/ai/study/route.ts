@@ -37,7 +37,9 @@ function frame(event: string, data: unknown): Uint8Array {
 }
 
 export async function POST(request: NextRequest): Promise<Response> {
-  const guard = await requireRole(request, ["student", "instructor"]);
+  /* الجلسة وقراءة الجسم عمليتا إدخال/إخراج مستقلتان: تعملان معاً بدل الانتظار المتسلسل.
+     بقية التحققات (حد المعدل، النطاق المعتمد، الكويز المباشر، الصفحة) حسابات ذاكرة فورية على القاعدة المحمَّلة. */
+  const [guard, body] = await Promise.all([requireRole(request, ["student", "instructor"]), readJsonBody(request)]);
   if (!guard.ok) return guard.response;
 
   const who = guard.principal.kind === "user" ? guard.principal.user.id : clientKey(request);
@@ -45,7 +47,6 @@ export async function POST(request: NextRequest): Promise<Response> {
   const hourly = checkRateLimit(`ai-study-hour:${who}`, 300, 60 * 60_000);
   if (!burst.allowed || !hourly.allowed) return fail(429, `طلبات كثيرة للمساعد الدراسي، حاول بعد ${Math.max(burst.retryAfterSeconds, hourly.retryAfterSeconds)} ثانية`);
 
-  const body = await readJsonBody(request);
   if (!body.ok) return body.response;
   if (!isRecord(body.value)) return fail(400, "الجسم يجب أن يكون كائن JSON");
   const gate = parseBody(body.value, aiStudyBody);

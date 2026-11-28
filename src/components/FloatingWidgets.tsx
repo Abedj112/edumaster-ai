@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * شريط الويدجات العائم أسفل يسار الشاشة (fixed bottom-5 left-5 z-40): زر Gemini السريع + زر الإشعارات الموحّد بشارة عدّاد،
- * وعلى الهاتف داخل مساحة العمل زر «القائمة» الذي يفتح الشريط الجانبي (لا شريط علوي في التطبيق).
- *  - z-40 تحت النوافذ المنبثقة (z-[9999]) وتحت الإشعارات اللحظية (Toast)، فلا يحجبها ولا يتداخل معها.
+ * شريط الويدجات في أعلى الزاوية اليمنى (بداية السطر في الواجهة العربية): زر Gemini السريع + زر الإشعارات الموحّد بشارة عدّاد،
+ * وعلى الهاتف داخل مساحة العمل زر «القائمة» الذي يفتح الشريط الجانبي. يُرسَم داخل «الشريط العلوي الثابت» في AppShell
+ * (sticky top-0، مساحته محجوزة فلا يغطي عنوان المحاضرة ولا أزرار التنقل)، وفي مركز المجموعات داخل ترويسته.
+ *  - الترتيب أفقي (flex items-center gap-1.5) وz-40 تحت النوافذ المنبثقة (z-[9999]) وتحت الإشعارات اللحظية (Toast).
  *  - الجرس يفتح «مركز الإشعارات» (NotificationsCenter)، والشارة مربوطة بـunreadStore (يغذّيه RealtimeNotifier لحظياً)
  *    ويُزامنها الخادم عبر /api/notifications بعد كل تحميل أو تعليم أو حذف.
  *  - أثناء كويز جارٍ يُخفى زر Gemini (نزاهة الاختبار) ويبقى الجرس.
@@ -44,7 +45,7 @@ function useExamActive(): boolean {
   return useSyncExternalStore(subscribeExam, isExamActive, () => false);
 }
 
-export default function FloatingWidgets({ suppressed = false, onOpenMenu }: { suppressed?: boolean; /** يُمرَّر على الهاتف داخل مساحة العمل فقط؛ يظهر معه زر القائمة. */ onOpenMenu?: () => void }) {
+export default function FloatingWidgets({ suppressed = false, onOpenMenu, className = "" }: { suppressed?: boolean; /** يُمرَّر على الهاتف داخل مساحة العمل فقط؛ يظهر معه زر القائمة. */ onOpenMenu?: () => void; /** تخصيص موضع الشريط من الحاوية (الافتراضي: ثابت أعلى اليمين). */ className?: string }) {
   const { user } = useSession();
   const role = user?.role ?? null;
   const hasFeed = role === "student" || isTeacherRole(role);
@@ -74,7 +75,7 @@ export default function FloatingWidgets({ suppressed = false, onOpenMenu }: { su
 
   return (
     <>
-      <div className="fixed bottom-5 left-5 z-40 flex items-center gap-1.5 rounded-full border border-ink-200/80 bg-white/90 p-1.5 shadow-lift backdrop-blur-md print:hidden" data-testid="floating-widgets" dir="ltr">
+      <div className={`pointer-events-auto z-40 flex items-center gap-2 rounded-full border border-ink-200/80 bg-white/90 p-1.5 shadow-lift backdrop-blur-md print:hidden ${className}`} data-testid="floating-widgets" dir="ltr">
         {onOpenMenu ? (
           <button
             type="button"

@@ -8,6 +8,7 @@
 
 import { surfaceKeywords } from "@/lib/contentAnalysis";
 import { streamModel, type AiConfig } from "@/lib/aiEngine";
+import { effectiveGeminiModel } from "@/lib/aiModels";
 import { roleRequest } from "@/lib/aiRoles";
 import { STUDY_LIMITS, neutralizeTags, type StudyContext, type StudyKind } from "@/lib/studyContext";
 import { getStudyCache, isCacheableKind, putStudyCache, studyCacheKey } from "@/lib/studyCache";
@@ -25,10 +26,10 @@ export const NOT_FOUND_ANSWER = "لم أجد ذلك في الصفحات المت
 /** نص الطلب للنموذج: التعليمات خارج <data>، والسياق وسؤال الطالب بيانات داخل وسوم. */
 export function studyPrompt(kind: StudyKind, ctx: StudyContext, page: number, question?: string): string {
   const task: Record<StudyKind, string> = {
-    explain: `اشرح للطالب محتوى الصفحة ${page} شرحاً مبسّطاً متدرجاً في 120 إلى 220 كلمة تقريباً: ابدأ بالفكرة الرئيسة ثم التفاصيل، واذكر مثالاً قصيراً إن وُجد في النص.`,
-    summarize: `لخّص الصفحة ${page} في 4 إلى 6 نقاط موجزة بنفس مصطلحات المحاضرة، بلا إضافة من خارج النص.`,
-    questions: `ضع 4 أسئلة تدريبية متنوعة (فهم، تطبيق، تعليل) على الصفحة ${page}، ولكل سؤال تلميح قصير لا يكشف الإجابة. رقّم الأسئلة.`,
-    ask: "أجب عن سؤال الطالب إجابة موجزة ومباشرة من النص فقط، واذكر رقم الصفحة التي استندت إليها.",
+    explain: `اشرح محتوى الصفحة ${page} في 4 إلى 6 نقاط قصيرة (لا تتجاوز 110 كلمات): الفكرة الرئيسة أولاً ثم أهم التفاصيل، ومثال من النص إن وُجد.`,
+    summarize: `لخّص الصفحة ${page} في 3 إلى 5 نقاط قصيرة جداً بمصطلحات المحاضرة، بلا إضافة من خارج النص.`,
+    questions: `ضع 4 أسئلة تدريبية قصيرة (فهم، تطبيق، تعليل) على الصفحة ${page}، ولكل سؤال تلميح من بضع كلمات لا يكشف الإجابة. رقّم الأسئلة.`,
+    ask: "أجب عن سؤال الطالب بجملتين إلى أربع نقاط قصيرة من النص فقط، واذكر رقم الصفحة التي استندت إليها.",
   };
   const asked = kind === "ask" && question ? `\n\n<question>\n${neutralizeTags(question).slice(0, STUDY_LIMITS.questionChars)}\n</question>` : "";
   return `${task[kind]}\nالصفحة الحالية التي يقرؤها الطالب هي الصفحة ${page}.${asked}\n\n<data>\n${ctx.text}\n</data>`;
@@ -180,13 +181,17 @@ export async function* runStudy(input: RunStudyInput): AsyncGenerator<StudyStrea
   let announced = false;
   let finishReason: string | null = null;
   let model = "";
+  /* حدث meta فوري قبل انتظار أول جزء من النموذج: تظهر الشارة وحالة «جارٍ التحضير» للطالب من أول بايت،
+     ويُرسَل meta مُحدَّث لاحقاً فقط إن اختلف النموذج الفعلي (رجوع عند 404) . */
+  const expected = input.config.provider === "gemini" ? effectiveGeminiModel(input.config.baseUrl, input.config.fastModel, "fast") : input.config.fastModel;
+  yield { type: "meta", source: "ai", model: expected, provider: input.config.provider, cached: false, ...base, warnings };
   try {
     for await (const event of streamModel(input.config, request)) {
       if (event.type === "start") {
         announced = true;
         model = event.model;
         const extra = event.fellBackFrom ? [`النموذج ${event.fellBackFrom} غير متاح؛ استُخدم ${event.model}.`] : [];
-        yield { type: "meta", source: "ai", model: event.model, provider: input.config.provider, cached: false, ...base, warnings: [...warnings, ...extra] };
+        if (extra.length > 0 || event.model !== expected) yield { type: "meta", source: "ai", model: event.model, provider: input.config.provider, cached: false, ...base, warnings: [...warnings, ...extra] };
       } else if (event.type === "delta") {
         full += event.text;
         yield { type: "delta", text: event.text };

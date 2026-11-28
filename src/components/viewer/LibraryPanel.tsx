@@ -28,7 +28,7 @@ const DocumentViewer = dynamic(() => import("@/components/viewer/DocumentViewer"
 
 const FORMAT_LABEL: Record<string, string> = { pdf: "PDF", pptx: "عرض", docx: "Word", txt: "نص", md: "Markdown" };
 
-export default function LibraryPanel({ course, groupId, role }: { course: { id: string; code: string; name: string }; groupId: string | null; role: "teacher" | "student" }) {
+export default function LibraryPanel({ course, groupId, role, onReadingChange }: { course: { id: string; code: string; name: string }; groupId: string | null; role: "teacher" | "student"; /** يُبلَّغ بفتح/إغلاق القارئ ليُخفي التطبيق الشريطين العلويين (وضع القراءة الهادئ). */ onReadingChange?: (reading: boolean) => void }) {
   const { apiFetch } = useSession();
   const { groups } = useGroups();
   const [lectures, setLectures] = useState<LectureListItem[] | null>(null);
@@ -71,7 +71,12 @@ export default function LibraryPanel({ course, groupId, role }: { course: { id: 
   }, [lectures]);
 
   const open = lectures?.find((lecture) => lecture.id === openId) ?? null;
-  if (open) return <DocumentViewer lecture={open} sectionId={sectionId} role={role} onClose={() => setOpenId(null)} />;
+  const isReading = open !== null;
+  useEffect(() => {
+    onReadingChange?.(isReading);
+    return () => onReadingChange?.(false);
+  }, [isReading, onReadingChange]);
+  if (open) return <DocumentViewer lecture={open} sectionId={sectionId} role={role} onClose={() => setOpenId(null)} immersive={role === "student"} />;
 
   if (error && !lectures) {
     return (

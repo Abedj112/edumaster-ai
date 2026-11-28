@@ -78,7 +78,7 @@ const config: Config = {
         floaty: { "0%,100%": { transform: "translateY(0)" }, "50%": { transform: "translateY(-8px)" } },
       },
       animation: {
-        rise: "rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both",
+        rise: "rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards",
         pop: "pop 0.25s ease-out both",
         floaty: "floaty 6s ease-in-out infinite",
       },

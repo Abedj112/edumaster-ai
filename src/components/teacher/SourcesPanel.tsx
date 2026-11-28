@@ -69,7 +69,7 @@ function PortalDialog({ open, onClose, title, wide = false, busy = false, testId
     <div className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto p-4" role="dialog" aria-modal="true" aria-label={title} data-testid={testId}>
       <button type="button" className="fixed inset-0 bg-brand-950/50 backdrop-blur-sm" aria-label="إغلاق" onClick={() => (busy ? undefined : onClose())} tabIndex={-1} />
       <div className={`relative my-auto max-h-[90vh] w-full animate-pop overflow-y-auto rounded-3xl bg-white shadow-2xl ring-1 ring-ink-200 ${wide ? "max-w-2xl" : "max-w-md"}`} data-testid={testId ? `${testId}-box` : undefined}>
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 rounded-t-3xl border-b border-brand-900/40 bg-gradient-to-l from-brand-500 via-brand-700 to-brand-900 px-5 py-3.5">
+        <div className="sticky top-14 z-10 flex items-center justify-between gap-2 rounded-t-3xl border-b border-brand-900/40 bg-gradient-to-l from-brand-500 via-brand-700 to-brand-900 px-5 py-3.5">
           <h2 className="text-base font-extrabold text-white">{title}</h2>
           <button type="button" onClick={onClose} disabled={busy} className="rounded-lg p-1.5 text-white/85 hover:bg-white/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:opacity-50" aria-label="إغلاق">
             <X className="h-5 w-5" aria-hidden />

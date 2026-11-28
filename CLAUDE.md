@@ -3,6 +3,15 @@
 دليل المشروع للمطوّرين ولأي وكيل برمجي (Claude Code). **الإصدار الحالي 3.0.0 (جاهزية الإنتاج — انظر «القسم −1» أدناه)؛ المرحلة 6 من 6 ✅ (1.0.0) — الخريطة المعرفية التفاعلية، لوحة الجودة والتنبؤ، تكامل Google Classroom.** ثم تحديث لاحق: دخول عبر Google ومجموعات بأكواد انضمام وحذف جولة العرض.
 
 
+## −3) قارئ «دراستي» الهادئ + الويدجات العلوية (يسبق باقي الوثيقة عند التعارض)
+
+- **`DocumentViewer`** يقبل `immersive` (يمرّره `LibraryPanel` للطالب). شريط علوي موحّد `viewer-bar` (رجوع، عنوان، «صفحة N من M»، «المزيد ⋯» `viewer-more`). الأدوات الثانوية كلها داخل قائمة المزيد (`mode-*`, `viewer-download`, `viewer-fullscreen`, `viewer-side-toggle`، والتكبير). لا تُضف أزراراً ثانوية خارجها.
+- **سطح المكتب**: `viewer-side` بعرض `min(480px,38vw)` أو `min(600px,52vw)` عند `side-expand`، تبويبات `side-tab-study|main`. الهاتف (`useIsMobile` عبر `matchMedia(max-width:767px)`): جذر `fixed` أسفله شريط `mobile-tabs` بثلاثة أزرار (`m-tab-doc|ai|qa`)، والارتفاع من `visualViewport`. كل الأقسام تبقى مركّبة وتُخفى بصنف `hidden` (لا تفقد المحادثة).
+- **`LibraryPanel.onReadingChange`** ⇒ `StudentApp` يخفي الشرائط المثبّتة ويعرض المحتوى بكامل العرض أثناء القراءة. الشرائط المثبّتة تبدأ من `top-14` كي لا تتداخل مع الشريط العلوي.
+- **الويدجات** (`FloatingWidgets`: الإشعارات + Gemini + زر القائمة للهاتف) لم تعد عائمة أسفل اليسار: في `AppShell` تُرسم داخل شريط `sticky top-0 z-40 h-14` (`data-testid="top-strip"`، `pointer-events-none` للشريط و`pointer-events-auto` للحبّة) أول عمود المحتوى، وفي الصفحة الرئيسية بجانب الشعار. `NotificationsCenter` يرسم لوحته عبر `createPortal` فلا يتأثر بالسياقات التراصّية.
+- **فخ مهم**: لا تستعمل `animation-fill-mode: both/forwards` مع `transform` على حاويات الصفحة (`animate-rise` الآن `backwards`)، لأن `transform` الباقي يجعل الحاوية أصل `position: fixed` ويُزيح كل العناصر الثابتة بداخلها.
+- **المساعد**: `TUTOR_MAX_TOKENS=850`، `meta` مبكر من `runStudy` (ثانٍ فقط عند اختلاف النموذج/تحذير)، كاش العميل في `sessionStorage` بمفتاح يتضمن `user.id`. الفحوص: `verify:study` (97) و`verify:navigation`.
+
 ## −2) تحسين الأداء — المساعد الدراسي المتدفق (يسبق باقي الوثيقة عند التعارض)
 
 - **المسار** `POST /api/ai/study` (`requireRole` طالب + مدرس/رئيس قسم؛ ضمان الجودة 403): جسم `aiStudyBody` **strict** (`lectureId`, `page` محلي ≥1, `kind` ∈ explain|summarize|questions|ask, `question` ≤400 وإلزامي لـ ask). الاستجابة SSE: `meta` (source ai|cache|local، model، pages، chars، truncated، warnings) ثم `delta{text}` ثم `done{chars,ms,cached,finishReason}` أو `error`. ترويسات: `text/event-stream; charset=utf-8`, `cache-control: no-store, no-transform`, `x-accel-buffering: no`. حد المعدل 30/دقيقة و300/ساعة لكل مستخدم. 423 للطالب أثناء كويز مباشر، 404 لصفحة خارج `approvedPageRange`، 403 لمحاضرة بلا نطاق معتمد.

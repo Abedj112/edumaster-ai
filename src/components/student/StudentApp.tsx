@@ -97,6 +97,8 @@ function StudentWorkspace({
   const keepViewOnTabChange = useRef(false);
   /** هوية الطالب من الجلسة الموقَّعة؛ لا اختيار يدوي ولا وصول لطالب آخر (يفرضه الخادم أيضاً). */
   const studentId = user?.studentId ?? "";
+  /** هل يقرأ الطالب محاضرة الآن؟ (وضع القارئ الهادئ: بلا الشريطين الأخضرين). */
+  const [reading, setReading] = useState(false);
   const [overview, setOverview] = useState<StudentOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -226,9 +228,10 @@ function StudentWorkspace({
   const openPoll = polls.state?.open.find((poll) => poll.myOptionId === null) ?? null;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      {/* الشريطان الأخضران مثبّتان في أعلى الصفحة ولا شريط أبيض فوقهما؛ التنقل من القائمة الجانبية فقط. */}
-      <div className="sticky top-0 z-30 -mx-2 space-y-2 bg-[#fbf6ec] px-2 pb-2 pt-2 sm:-mx-3 sm:px-3" data-testid="pinned-bars">
+    <div className={reading ? "mx-auto w-full space-y-3" : "mx-auto max-w-5xl space-y-5"} data-reading={reading ? "1" : "0"}>
+      {/* الشريطان الأخضران مثبّتان تحت الشريط العلوي الثابت؛ يختفيان في وضع القراءة ليبقى المحتوى وحده. التنقل من القائمة الجانبية فقط. */}
+      {reading ? null : (
+      <div className="sticky top-14 z-30 -mx-2 space-y-2 bg-[#fbf6ec] px-2 pb-2 pt-2 sm:-mx-3 sm:px-3" data-testid="pinned-bars">
         {groupId ? <GroupHeader groupId={groupId} hubHref="/student" pinned /> : null}
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-3xl border-2 border-brand-900/50 bg-gradient-to-l from-brand-500 via-brand-700 to-brand-900 px-4 py-3 text-white shadow-lift" data-testid="student-identity">
           <div className="flex min-w-0 items-center gap-3">
@@ -250,6 +253,7 @@ function StudentWorkspace({
           ) : null}
         </div>
       </div>
+      )}
 
       {tab === "home" && !groupId ? <GroupsBar initialCode={initialCode} notice={notice} onJoined={() => void loadOverview(false)} /> : null}
 
@@ -309,7 +313,7 @@ function StudentWorkspace({
 
       {overview && tab === "library" ? (
         course ? (
-          <LibraryPanel course={course} groupId={groupId} role="student" />
+          <LibraryPanel course={course} groupId={groupId} role="student" onReadingChange={setReading} />
         ) : (
           <EmptyState icon={GraduationCap} tone="violet" title="لا توجد مجموعة بعد" text="انضم إلى مجموعة من مركز المجموعات لتظهر محاضراتها هنا." actionLabel="كل المجموعات" actionHref="/student" />
         )

@@ -162,6 +162,19 @@ async function main(): Promise<void> {
   check("404 على النموذج المفضل ⇒ يُبَثّ من النموذج التالي ويُعلَن الرجوع", fbEvents[0]?.model === "gemini-3.1-flash-lite" && fbEvents[0]?.fellBackFrom === "gemini-3.5-flash-lite", fbEvents[0]);
   await fbMock.close();
 
+  /* النموذج الأسرع أولاً: GEMINI_FAST_MODEL يحكم نموذج المساعد الدراسي */
+  const fastMock = await startMockGemini(0, { streamDelayMs: 5 });
+  process.env.GEMINI_BASE_URL = fastMock.url;
+  process.env.GEMINI_FAST_MODEL = "gemini-2.5-flash-lite";
+  const fastConfig = engine.resolveAiConfig(null).config!;
+  let fastText = "";
+  for await (const event of engine.streamModel(fastConfig, roles.roleRequest("tutor", "اشرح الصفحة 2."))) if (event.type === "delta") fastText += event.text;
+  const fastLog = fastMock.log.filter((entry) => entry.kind === "generate" && entry.streaming);
+  check("GEMINI_FAST_MODEL هو الخيار الأول للمساعد الدراسي (طلب واحد بلا رجوع)", fastConfig.fastModel === "gemini-2.5-flash-lite" && fastLog.length === 1 && fastLog[0]!.model === "gemini-2.5-flash-lite" && fastText.length > 20, fastLog.map((item) => item.model));
+  delete process.env.GEMINI_FAST_MODEL;
+  await fastMock.close();
+  process.env.GEMINI_BASE_URL = main.url;
+
   /* ═════ ٤) تشغيل المساعد: كاش + محلي + انقطاع ═════ */
   section("٤) runStudy: الكاش الفوري والرجوع المحلي والانقطاع");
   cacheLib.clearStudyCache();
@@ -173,11 +186,14 @@ async function main(): Promise<void> {
     const all: Array<{ type: string; [k: string]: unknown }> = [];
     const started = Date.now();
     let firstAt = -1;
+    let metaAt = -1;
     for await (const event of gen) {
       if (event.type === "delta" && firstAt < 0) firstAt = Date.now() - started;
+      if (event.type === "meta" && metaAt < 0) metaAt = Date.now() - started;
       all.push(event as never);
     }
-    return { all, firstAt, total: Date.now() - started, text: all.filter((e) => e.type === "delta").map((e) => String(e.text)).join(""), meta: all.find((e) => e.type === "meta") as Record<string, unknown> };
+    const metas = all.filter((e) => e.type === "meta");
+    return { all, firstAt, metaAt, total: Date.now() - started, text: all.filter((e) => e.type === "delta").map((e) => String(e.text)).join(""), meta: metas[metas.length - 1] as Record<string, unknown>, metaCount: metas.length };
   }
   const run1 = await collect(studyEngine.runStudy({ config: aiConfig, kind: "explain", page: 10, ctx, lectureId: "LX" }));
   check("المرة الأولى: من النموذج (source=ai) وبأجزاء متعددة", run1.meta.source === "ai" && run1.all.filter((e) => e.type === "delta").length >= 3 && run1.text.length > 40, run1.meta);
@@ -185,6 +201,9 @@ async function main(): Promise<void> {
     const prompt = main.log.find((entry) => entry.streaming)?.prompt ?? "";
     return prompt.includes("الصفحة الحالية (10)") && prompt.includes("الفقرة رقم 100") && !prompt.includes("الفقرة رقم 200") && prompt.length < total * 0.3;
   })(), main.log.find((entry) => entry.streaming)?.prompt?.length);
+  check("meta يصل فوراً قبل أول جزء من النموذج (ولا يتكرر إن لم يتغير النموذج)", run1.metaAt >= 0 && run1.metaAt < 40 && run1.metaAt <= run1.firstAt && run1.all[0]?.type === "meta" && run1.metaCount === 1, { metaAt: run1.metaAt, firstAt: run1.firstAt, metaCount: run1.metaCount });
+  check("سقف التوكنات 750–900 وصل إلى Gemini (maxOutputTokens)", main.log.find((entry) => entry.streaming)?.maxOutputTokens === roles.TUTOR_MAX_TOKENS && roles.TUTOR_MAX_TOKENS >= 750 && roles.TUTOR_MAX_TOKENS <= 900, main.log.find((entry) => entry.streaming)?.maxOutputTokens);
+  check("تعليمات المساعد توجب الإيجاز بنقاط قصيرة بلا مقدمات", roles.AI_ROLES.tutor.system.includes("موجزاً") && roles.AI_ROLES.tutor.system.includes("بلا مقدمة"));
   const callsAfterFirst = main.log.filter((entry) => entry.kind === "generate").length;
   const run2 = await collect(studyEngine.runStudy({ config: aiConfig, kind: "explain", page: 10, ctx, lectureId: "LX" }));
   check("المرة الثانية للصفحة نفسها: من الكاش بلا أي استدعاء لـ Gemini", run2.meta.source === "cache" && run2.meta.cached === true && main.log.filter((entry) => entry.kind === "generate").length === callsAfterFirst && run2.text === run1.text, run2.meta);
@@ -370,6 +389,9 @@ async function main(): Promise<void> {
     }
   }
   check("حد المعدل: بعد 30 طلباً في الدقيقة ⇒ 429", limitedAt === 30, limitedAt);
+
+  const routeSource = fs.readFileSync(path.join(process.cwd(), "src/app/api/ai/study/route.ts"), "utf8");
+  check("المسار يشغّل الجلسة وقراءة الجسم معاً (Promise.all) قبل أي تحقق متسلسل", /Promise\.all\(\[\s*requireRole\([^)]*\),\s*readJsonBody\(request\)\s*\]\)/.test(routeSource));
 
   /* ═════ ٦) عميل البث ═════ */
   section("٦) عميل البث (studyStream) وتحليل SSE");
