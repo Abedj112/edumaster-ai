@@ -1,12 +1,11 @@
 "use client";
 
 /**
- * الرسائل السرية (رئيس القسم فقط): صندوق وارد برسائل الطلبة الموجَّهة إليه.
- * المجهولة تُعرض بلا أي هوية (لا اسم ولا رقم جامعي)، وغير المجهولة تحمل الاسم والرقم.
- * تُعلَّم الرسالة «مقروءة» عند فتحها، ويصل الرد للطالب (بحسابه أو بإيصاله).
+ * الرسائل الخاصة (رئيس القسم فقط): صندوق وارد برسائل الطلبة الموجَّهة إليه، واسم كل طالب ورقمه الجامعي ظاهران دائماً.
+ * لا إرسال مجهول. تُعلَّم الرسالة «مقروءة» عند فتحها، ويجد الطالب الرد في حسابه.
  */
 
-import { CheckCheck, EyeOff, Inbox, Lock, Send, UserRound } from "lucide-react";
+import { CheckCheck, Inbox, Lock, Send, UserRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "@/components/cards";
@@ -46,13 +45,13 @@ function MessageCard({ message, onRead, onReply }: { message: ConfidentialDeskVi
   };
 
   return (
-    <article className="rounded-2xl border border-ink-200 bg-white shadow-sm" data-testid="confidential-item" data-anonymous={message.isAnonymous ? "true" : "false"}>
+    <article className="rounded-2xl border border-ink-200 bg-white shadow-sm" data-testid="confidential-item">
       <button type="button" onClick={toggle} className="flex w-full items-start justify-between gap-3 rounded-2xl p-4 text-start focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400" aria-expanded={open}>
         <span className="min-w-0">
           <span className="flex flex-wrap items-center gap-2">
-            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${message.isAnonymous ? "bg-violet-800 text-white" : "bg-brand-800 text-white"}`}>
-              {message.isAnonymous ? <EyeOff className="h-3 w-3" aria-hidden /> : <UserRound className="h-3 w-3" aria-hidden />}
-              {message.senderLabel}
+            <span className="inline-flex items-center gap-1 rounded-full bg-brand-800 px-2.5 py-0.5 text-xs font-bold text-white" data-testid="confidential-sender">
+              <UserRound className="h-3 w-3" aria-hidden />
+              {message.studentName}
               {message.studentNumber ? <span className="ltr"> · {message.studentNumber}</span> : null}
             </span>
             <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${STATUS_STYLE[message.status]}`}>{STATUS_LABEL[message.status]}</span>
@@ -79,7 +78,7 @@ function MessageCard({ message, onRead, onReply }: { message: ConfidentialDeskVi
               value={reply}
               onChange={(event) => setReply(event.target.value.slice(0, REPLY_MAX))}
               rows={3}
-              placeholder={message.isAnonymous ? "اكتب ردك (يصل الطالب عبر إيصاله دون أن تعرف هويته)…" : "اكتب ردك للطالب…"}
+              placeholder="اكتب ردك للطالب…"
               className="w-full rounded-xl border border-ink-300 bg-white px-3.5 py-2.5 text-sm leading-7 text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100"
               aria-label="الرد"
               data-testid="confidential-reply-text"

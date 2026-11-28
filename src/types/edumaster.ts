@@ -1004,6 +1004,11 @@ export interface TeacherMessage {
   createdAt: ISODateString;
   /** وقت اطلاع المدرس على الرد (in فقط؛ null = غير مقروء). */
   readByTeacherAt: ISODateString | null;
+  /**
+   * وقت حذف المدرس لهذا الوارد من «مركز الإشعارات» (in فقط؛ غائب/null = ظاهر). الحذف إخفاءٌ من مركز الإشعارات بعد أرشفة نسخة منه؛
+   * الرسالة نفسها تبقى في «سجل الرسائل» وعند الطالب لأن السجل مختوم وإلحاق فقط. الحقل تشغيلي ولا يدخل في الختم.
+   */
+  teacherClearedAt?: ISODateString | null;
   /** سلسلة تجزئة غير قابلة للتعديل: hash = SHA-256(prevHash + الحقول الثابتة). حذف أو تعديل أي رسالة يكسر السلسلة. */
   prevHash?: string | null;
   hash?: string;
@@ -1071,7 +1076,7 @@ export interface AttendanceMark {
 }
 
 /**
- * جلسة حضور بـ QR: يفتحها المدرس في بداية المحاضرة فيتجدد الرمز كل 8 ثوانٍ (يُشتق من سر الخادم والشريحة الزمنية ولا يُخزَّن).
+ * جلسة حضور بـ QR: يفتحها المدرس في بداية المحاضرة فيتجدد الرمز كل 15 ثانية (يُشتق من سر الخادم والشريحة الزمنية ولا يُخزَّن).
  * من يمسح بعد `lateAfterMinutes` من البدء يُسجَّل متأخراً (والمتأخر يُحسب غائباً في Excel التراكمي).
  */
 export interface AttendanceSession {
@@ -1295,7 +1300,7 @@ export interface EduMasterDatabase {
   attendanceSessions: AttendanceSession[];
   /** الخطط العلاجية المقترحة للمدرسين (المخطط 8). */
   teacherPlans: TeacherPlan[];
-  /** رسائل الطلبة السرية إلى رئيس القسم فقط (المخطط 9). المجهولة منها بلا أي معرّف للطالب. */
+  /** رسائل الطلبة السرية إلى رئيس القسم فقط (المخطط 9)، معرَّفة بالاسم؛ ورسائل المخطط 9 المجهولة بقيت بالاسم العام القديم (المخطط 10). */
   confidentialMessages: ConfidentialMessage[];
   qa: QualityAssuranceData;
 }
@@ -1312,18 +1317,15 @@ export interface ConfidentialReply {
 }
 
 /**
- * رسالة سرية من طالب إلى رئيس القسم. عندما isAnonymous=true تكون studentId وstudentName وstudentNumber كلها null،
- * ولا يُخزَّن أي أثر آخر يربط الرسالة بصاحبها: الطالب يتابع الرد بـ«إيصال» عشوائي يُعرض له مرة واحدة،
- * ولا يُحفظ منه في القاعدة إلا بصمة HMAC لا تُشتق منها هويته.
+ * رسالة خاصة («اسأل بسرية») من طالب إلى رئيس القسم، معرَّفة بالاسم دائماً: لا يراها بقية الطلبة ولا مدرسو المساقات،
+ * ويرى رئيس القسم اسم الطالب ورقمه الجامعي في كل رسالة. لا يوجد إرسال مجهول (أُلغي في المخطط 10).
+ * `studentId = null` لا يحدث إلا في رسائل قديمة أُرسلت مجهولةً قبل المخطط 10 ورُحِّلت باسم عام (راجع LEGACY_ANONYMOUS_NAME).
  */
 export interface ConfidentialMessage {
   id: ID;
-  isAnonymous: boolean;
   studentId: ID | null;
-  studentName: string | null;
+  studentName: string;
   studentNumber: string | null;
-  /** بصمة إيصال المتابعة (للمجهولة فقط)؛ null لغير المجهولة. */
-  ticketHash: string | null;
   subject: string;
   text: string;
   status: ConfidentialStatus;

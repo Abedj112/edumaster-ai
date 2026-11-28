@@ -1,7 +1,8 @@
 /**
  * حارس «الإلحاق فقط» لسجل الرسائل والأسئلة والإشعارات والرسائل السرية: لا حذف ولا تعديل للمحتوى بعد الحفظ.
  * يُستدعى عند كل كتابة في طبقة التخزين، فلا توجد أي دالة أو مسار يستطيع حذف رسالة أو سؤال أو إشعار.
- * المسموح فقط: إضافة سجلات جديدة، وتغيير الحقول التشغيلية (حالة السؤال، وقت اطلاع المدرس، readAt من null إلى قيمة).
+ * المسموح فقط: إضافة سجلات جديدة، وتغيير الحقول التشغيلية (حالة السؤال، وقت اطلاع المدرس، readAt من null إلى قيمة،
+ * وإخفاء المدرس لوارده من مركز الإشعارات teacherClearedAt بعد أرشفته).
  */
 
 import type { EduMasterDatabase } from "@/types/edumaster";
@@ -63,11 +64,13 @@ function checkConfidential(before: readonly Row[], after: readonly Row[], proble
  */
 export function appendOnlyViolations(before: EduMasterDatabase, after: EduMasterDatabase, removableNotificationIds: ReadonlySet<string> = new Set()): string[] {
   const problems: string[] = [];
-  check("messages", before.messages as unknown as Row[], after.messages as unknown as Row[], ["readByTeacherAt"], problems);
+  check("messages", before.messages as unknown as Row[], after.messages as unknown as Row[], ["readByTeacherAt", "teacherClearedAt"], problems);
   check("anonQuestions", before.anonQuestions as unknown as Row[], after.anonQuestions as unknown as Row[], ["status", "handledAt"], problems);
   check("notifications", before.notifications as unknown as Row[], after.notifications as unknown as Row[], ["readAt"], problems, removableNotificationIds);
   checkConfidential(before.confidentialMessages as unknown as Row[], after.confidentialMessages as unknown as Row[], problems);
   const was = new Map(before.notifications.map((note) => [note.id, note.readAt] as const));
   for (const note of after.notifications) if (was.get(note.id) && note.readAt === null) problems.push(`notifications: إلغاء قراءة ${note.id}`);
+  const cleared = new Map(before.messages.map((message) => [message.id, message.teacherClearedAt ?? null] as const));
+  for (const message of after.messages) if (cleared.get(message.id) && !message.teacherClearedAt) problems.push(`messages: إعادة إظهار وارد محذوف من الإشعارات ${message.id}`);
   return problems;
 }

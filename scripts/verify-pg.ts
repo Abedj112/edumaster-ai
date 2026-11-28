@@ -61,7 +61,7 @@ async function main(): Promise<void> {
   const db1 = await storage.getDatabase();
   const store = storage.currentPgStore()!;
   check("الوضع postgres ودائم", storage.getStorageInfo().mode === "postgres" && storage.getStorageInfo().persistent);
-  check("استُورد ملف db.json القديم ورُحِّل إلى المخطط 9 بلا livePulses", db1.meta.schemaVersion === 9 && !("livePulses" in db1) && Array.isArray(db1.teacherPlans) && db1.students.length > 50, db1.meta);
+  check("استُورد ملف db.json القديم ورُحِّل إلى المخطط 10 بلا livePulses", db1.meta.schemaVersion === 10 && !("livePulses" in db1) && Array.isArray(db1.teacherPlans) && db1.students.length > 50, db1.meta);
   const counts = await client.raw.query<{ collection: string; n: number }>("SELECT collection, count(*)::int AS n FROM edumaster_records GROUP BY collection");
   check("لا صفوف لمجموعة livePulses في القاعدة", !counts.rows.some((row) => row.collection === "livePulses"));
   check("عدد صفوف الطلبة والمحاولات مطابق للكائن", counts.rows.find((row) => row.collection === "students")?.n === db1.students.length && counts.rows.find((row) => row.collection === "attempts")?.n === db1.attempts.length);
@@ -141,7 +141,7 @@ async function main(): Promise<void> {
 
   await storage.updateDatabase((draft) => {
     const stamp = new Date().toISOString();
-    draft.confidentialMessages.push({ id: "cfm-aaaaaaaaaaaa", isAnonymous: true, studentId: null, studentName: null, studentNumber: null, ticketHash: "h".repeat(43), subject: "عنوان سري", text: "نص سري طويل بما يكفي للاختبار", status: "new", replies: [], createdAt: stamp, updatedAt: stamp });
+    draft.confidentialMessages.push({ id: "cfm-aaaaaaaaaaaa", studentId: draft.students[0]!.id, studentName: draft.students[0]!.name, studentNumber: null, subject: "عنوان سري", text: "نص سري طويل بما يكفي للاختبار", status: "new", replies: [], createdAt: stamp, updatedAt: stamp });
   });
   const confDelete = await rejects(client.raw.query("DELETE FROM edumaster_records WHERE collection='confidentialMessages' AND id='cfm-aaaaaaaaaaaa'"));
   check("حذف رسالة سرية بـ SQL مباشر مرفوض (مشغّل القاعدة)", confDelete !== null && confDelete.includes("للإلحاق فقط"), confDelete);

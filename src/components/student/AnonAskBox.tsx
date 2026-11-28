@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * سؤال مجهول للمدرس: خانة لإرسال سؤال أثناء المحاضرة دون أن يظهر اسمك للمدرس أو لزملائك.
+ * سؤال مجهول للمدرس في المحاضرة: خانة لإرسال سؤال أثناء المحاضرة دون أن يظهر اسمك للمدرس أو لزملائك.
  * السؤال يصل إلى المدرس وحده؛ لا يرى الزملاء أي سؤال، ولا يمكن حذف الأسئلة بعد إرسالها (سجل دائم).
  */
 
@@ -72,11 +72,11 @@ export default function AnonAskBox({ compact = false }: { compact?: boolean }) {
   }
 
   return (
-    <section aria-label="سؤال مجهول للمدرس" className="space-y-4" data-testid="anon-ask">
+    <section aria-label="سؤال مجهول للمدرس في المحاضرة" className="space-y-4" data-testid="anon-ask">
       <div className="rounded-2xl border border-violet-300 border-t-4 border-t-violet-700 bg-white p-4 sm:p-5">
         <h2 className="flex items-center gap-2 text-lg font-extrabold text-violet-950">
           <EyeOff className="h-5 w-5" aria-hidden />
-          سؤال مجهول للمدرس
+          سؤال مجهول للمدرس في المحاضرة
         </h2>
         <p className="mt-1 text-sm leading-7 text-violet-900">لا يظهر اسمك للمدرس ولا لزملائك، ولا يُحفظ ما يدل عليك. يصل سؤالك إلى المدرس وحده ولا يراه أي طالب. تُحفظ الأسئلة ولا يمكن حذفها بعد الإرسال.</p>
         <form onSubmit={submit} className="mt-3 space-y-3">

@@ -1,8 +1,8 @@
 /**
  * عرض موحّد للإشعارات في «مركز الإشعارات» (الويدج العائم أسفل اليسار) لكل الأدوار:
  *  - الطالب: إشعاراته الشخصية (علاجي، مادة، كويز، غياب، رسالة…) وهي قابلة للحذف (يؤرشف الخادم نسخة قبل الحذف).
- *  - المدرس: ما يصله من الطلبة (رسائلهم وردودهم) من سجل المراسلات؛ هذا السجل «إلحاق فقط» ثابت الختم فلا يُحذف،
- *    ويُعلَّم مقروءاً فقط (deletable=false).
+ *  - المدرس: ما يصله من الطلبة (رسائلهم وردودهم). لكل وارد حذف يُخفيه من المركز بعد أرشفة نسخة منه (deletable=true)؛
+ *    الرسالة نفسها تبقى في «سجل الرسائل» المختوم (إلحاق فقط) وعند الطالب.
  * دوال خالصة بلا أي كتابة.
  */
 
@@ -20,7 +20,7 @@ export interface NotificationItem {
   readAt: string | null;
   conceptId: ID | null;
   planId: ID | null;
-  /** هل يستطيع صاحبه حذفه؟ (إشعارات الطالب: نعم · سجل مراسلات المدرس: لا). */
+  /** هل يستطيع صاحبه حذفه؟ (الطالب والمدرس: نعم؛ حذف المدرس إخفاء بعد أرشفة، والسجل المختوم يبقى). */
   deletable: boolean;
 }
 
@@ -46,7 +46,7 @@ export function studentFeed(db: EduMasterDatabase, studentId: ID): StudentFeedIt
 /** `teacherId = null` (رمز البرمجة) يرى كل الوارد؛ وإلا وارد هذا المدرس فقط. */
 export function teacherFeed(db: EduMasterDatabase, teacherId: ID | null): NotificationItem[] {
   return db.messages
-    .filter((message) => message.direction === "in" && (teacherId === null || message.teacherId === teacherId))
+    .filter((message) => message.direction === "in" && !message.teacherClearedAt && (teacherId === null || message.teacherId === teacherId))
     .map(
       (message): NotificationItem => ({
         id: message.id,
@@ -59,7 +59,7 @@ export function teacherFeed(db: EduMasterDatabase, teacherId: ID | null): Notifi
         readAt: message.readByTeacherAt,
         conceptId: null,
         planId: null,
-        deletable: false,
+        deletable: true,
       }),
     )
     .sort(newestFirst);

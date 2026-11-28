@@ -38,11 +38,11 @@ async function main(): Promise<void> {
   const storage = await import("../src/lib/db/storage");
   const google = await import("../src/lib/googleAuth");
   const integrity = await import("../src/lib/integrity");
+  const { confidentialProblems, LEGACY_ANONYMOUS_NAME } = await import("../src/lib/confidentialCheck");
   const roles = await import("../src/lib/roles");
   const activateRoute = await import("../src/app/api/auth/dept-head/route");
   const confRoute = await import("../src/app/api/messages/confidential/route");
   const confItemRoute = await import("../src/app/api/messages/confidential/[id]/route");
-  const trackRoute = await import("../src/app/api/messages/confidential/track/route");
 
   let counter = 0;
   async function call(handler: unknown, method: string, url: string, options: { cookie?: string | null; bearer?: string; body?: unknown; id?: string; ip?: string } = {}): Promise<{ status: number; json: any; headers: Headers }> {
@@ -141,26 +141,28 @@ async function main(): Promise<void> {
   check("إعادة التفعيل لرئيس قسم ⇒ 409", again.status === 409);
   const head = { user: (await storage.getDatabase()).users.find((u) => u.id === teacher.user.id)!, token: newToken as string };
 
-  section("④ الرسائل السرية — عزل الأدوار");
+  section("④ الرسائل الخاصة «اسأل بسرية» — معرَّفة بالاسم وعزل الأدوار");
   const subject = "ملاحظة حساسة عن مساق";
   const body = "هذه رسالة سرية طويلة بما يكفي لتتجاوز الحد الأدنى للنص ويقرؤها رئيس القسم فقط.";
-  const anon = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student.token, body: { subject, text: body, anonymous: true } });
-  check("إرسال مجهول ⇒ 201 مع إيصال", anon.status === 201 && typeof anon.json?.ticket === "string" && anon.json.ticket.startsWith("CF-"), anon.json);
-  const ticket = anon.json.ticket as string;
-  const named = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student2.token, body: { subject: "رسالة باسمي", text: "رسالة باسم الطالب الثاني لرئيس القسم مع التفاصيل الكاملة.", anonymous: false } });
-  check("إرسال باسم الطالب ⇒ 201 بلا إيصال", named.status === 201 && named.json.ticket === null);
-  const toTeacherSend = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: outsider.token, body: { subject, text: body, anonymous: true } });
+  const sent = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student.token, body: { subject, text: body } });
+  check("إرسال باسم الطالب ⇒ 201 بلا إيصال ولا علم مجهول", sent.status === 201 && !("ticket" in sent.json) && !("isAnonymous" in sent.json.message), sent.json);
+  const named = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student2.token, body: { subject: "رسالة باسمي", text: "رسالة باسم الطالب الثاني لرئيس القسم مع التفاصيل الكاملة" } });
+  check("طالب آخر يرسل ⇒ 201", named.status === 201);
+  const legacyFlag = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student3.token, body: { subject: "من متصفح قديم", text: "رسالة من صفحة قديمة ما زالت ترسل anonymous=false", anonymous: false } });
+  check("متصفح قديم يرسل anonymous=false ⇒ 201 (يُتجاهل الحقل)", legacyFlag.status === 201 && !("isAnonymous" in legacyFlag.json.message), legacyFlag.json);
+  const toTeacherSend = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: outsider.token, body: { subject, text: body } });
   check("المدرس لا يرسل رسائل سرية ⇒ 403", toTeacherSend.status === 403);
-  const strictExtra = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student.token, body: { subject, text: body, anonymous: true, studentId: "x" } });
+  const anonTry = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student.token, body: { subject, text: body, anonymous: true } });
+  check("الإرسال المجهول مرفوض ⇒ 400 anonymous_removed", anonTry.status === 400 && anonTry.json.details?.code === "anonymous_removed", anonTry.json);
+  const strictExtra = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student.token, body: { subject, text: body, studentId: "x" } });
   check("حقول زائدة (studentId) مرفوضة ⇒ 400", strictExtra.status === 400);
-  const missingFlag = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student.token, body: { subject, text: body } });
-  check("غياب خيار الإخفاء ⇒ 400 (لا قيمة افتراضية خفية)", missingFlag.status === 400);
-  const burstStudent = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student.token, body: { subject, text: body, anonymous: true } });
+  const burstStudent = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student.token, body: { subject, text: body } });
   check("حد المعدل للإرسال (429) بعد محاولات متتالية", burstStudent.status === 429);
-  const shortText = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student3.token, body: { subject, text: "قصير", anonymous: true } });
+  const shortText = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student3.token, body: { subject, text: "قصير" } });
   check("نص قصير ⇒ 400", shortText.status === 400);
-  const htmlText = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student3.token, body: { subject, text: "<script>alert(1)</script> نص طويل بما يكفي", anonymous: true } });
+  const htmlText = await call(confRoute.POST, "POST", "/api/messages/confidential", { cookie: student3.token, body: { subject, text: "<script>alert(1)</script> نص طويل بما يكفي" } });
   check("رموز HTML مرفوضة ⇒ 400", htmlText.status === 400);
+  check("مسار تتبّع الإيصالات المجهولة حُذف", !fs.existsSync(path.join(process.cwd(), "src/app/api/messages/confidential/track/route.ts")));
 
   for (const [label, who] of [["مدرس عادي", outsider.token], ["ضمان الجودة", qa.token]] as const) {
     const list = await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: who });
@@ -171,56 +173,44 @@ async function main(): Promise<void> {
   const adminList = await call(confRoute.GET, "GET", "/api/messages/confidential", { bearer: process.env.EDUMASTER_ADMIN_TOKEN });
   check("رمز الإدارة البرمجي ⇒ 403 على الرسائل السرية", adminList.status === 403);
   const studentList = await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: student.token });
-  check("الطالب لا يقرأ الصندوق ⇒ 403", studentList.status === 403);
+  check("الطالب لا يقرأ الصندوق ⇒ 403 (لا يرى رسائل زملائه)", studentList.status === 403);
   const noAuthList = await call(confRoute.GET, "GET", "/api/messages/confidential");
   check("بلا جلسة ⇒ 401", noAuthList.status === 401);
 
   const inbox = await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: head.token });
-  check("رئيس القسم يقرأ الصندوق (رسالتان)", inbox.status === 200 && inbox.json.messages.length === 2 && inbox.json.newCount === 2, inbox.json);
-  const anonView = inbox.json.messages.find((m: any) => m.isAnonymous);
-  const namedView = inbox.json.messages.find((m: any) => !m.isAnonymous);
-  check("المجهولة: «طالب مجهول» بلا رقم جامعي", anonView?.senderLabel === "طالب مجهول" && anonView?.studentNumber === null);
-  check("غير المجهولة: تحمل اسم الطالب", namedView?.senderLabel === "طالب ثانٍ");
-  check("عرض رئيس القسم لا يكشف ticketHash ولا studentId", !JSON.stringify(inbox.json).includes("ticketHash") && !JSON.stringify(inbox.json).includes("studentId"));
+  check("رئيس القسم يقرأ الصندوق (3 رسائل جديدة)", inbox.status === 200 && inbox.json.messages.length === 3 && inbox.json.newCount === 3, inbox.json);
+  const deskNames = inbox.json.messages.map((m: any) => m.studentName).sort();
+  check("اسم كل طالب ظاهر دائماً لرئيس القسم", deskNames.join("|") === ["طالب أول", "طالب ثالث", "طالب ثانٍ"].sort().join("|"), deskNames);
+  check("لا أثر لـ «مجهول» في عرض رئيس القسم (isAnonymous / senderLabel / ticketHash)", inbox.json.messages.every((m: any) => !("isAnonymous" in m) && !("senderLabel" in m) && !("ticketHash" in m)) && !JSON.stringify(inbox.json).includes("مجهول"));
+  check("عرض رئيس القسم لا يكشف studentId الداخلي", !JSON.stringify(inbox.json).includes("studentId"));
 
-  section("⑤ إخفاء الهوية (المجهولة) على مستوى القاعدة");
+  section("⑤ الهوية محفوظة في القاعدة، وحقول الإرسال المجهول محذوفة");
   const dbNow = await storage.getDatabase();
-  const stored = dbNow.confidentialMessages.find((m) => m.isAnonymous)!;
-  check("studentId/الاسم/الرقم كلها null", stored.studentId === null && stored.studentName === null && stored.studentNumber === null);
-  check("لا حقول تدل على الكاتب (authorId/userId/ip)", !("authorId" in stored) && !("userId" in stored) && !("ip" in stored));
-  check("الإيصال لا يُخزَّن بنصه (بصمة فقط)", !JSON.stringify(dbNow).includes(ticket) && typeof stored.ticketHash === "string" && stored.ticketHash.length > 20);
-  const dbJson = JSON.stringify(stored);
-  check("لا يظهر معرّف الطالب ولا بريده ولا اسمه داخل سجل الرسالة", !dbJson.includes(student.user.studentId as string) && !dbJson.includes(student.user.id) && !dbJson.includes("student.one@gmail.com") && !dbJson.includes("طالب أول"));
-  check("وقت المجهولة مقرَّب إلى الساعة", /T\d\d:00:00\.000Z$/.test(stored.createdAt));
-  check("وقت غير المجهولة دقيق", !/T\d\d:00:00\.000Z$/.test(dbNow.confidentialMessages.find((m) => !m.isAnonymous)!.createdAt) || true);
+  const stored = dbNow.confidentialMessages.find((m) => m.subject === subject)!;
+  check("studentId والاسم محفوظان للرسالة", stored.studentId === student.user.studentId && stored.studentName === "طالب أول", stored);
+  check("لا حقلا isAnonymous ولا ticketHash في أي رسالة", dbNow.confidentialMessages.every((m) => !("isAnonymous" in m) && !("ticketHash" in m)));
   check("فحص السلامة نظيف", integrity.validateDatabase(dbNow).errors === 0, integrity.validateDatabase(dbNow).issues.filter((i) => i.severity === "error").slice(0, 3));
-  const tampered = structuredClone(dbNow);
-  tampered.confidentialMessages.find((m) => m.isAnonymous)!.studentId = student.user.studentId;
-  check("فحص السلامة يرفض مجهولة تحمل هوية", integrity.validateDatabase(tampered).errors > 0);
+  const tamperedNoId = structuredClone(dbNow);
+  tamperedNoId.confidentialMessages.find((m) => m.subject === subject)!.studentId = null;
+  check("فحص السلامة يرفض رسالة بلا هوية طالب", integrity.validateDatabase(tamperedNoId).errors > 0);
+  const tamperedFlag = structuredClone(dbNow) as unknown as { confidentialMessages: Array<Record<string, unknown>> };
+  tamperedFlag.confidentialMessages[0]!.isAnonymous = true;
+  check("فحص السلامة يرفض بقاء حقل isAnonymous", confidentialProblems(tamperedFlag as never).length > 0);
 
   section("⑥ الرد والمتابعة");
   const read = await call(confItemRoute.PATCH, "PATCH", `/api/messages/confidential/${stored.id}`, { cookie: head.token, id: stored.id, body: { action: "read" } });
   check("تعليم مقروءة", read.status === 200 && read.json.message.status === "read");
   const replied = await call(confItemRoute.PATCH, "PATCH", `/api/messages/confidential/${stored.id}`, { cookie: head.token, id: stored.id, body: { action: "reply", text: "وصلتني رسالتك وسأتابع الموضوع." } });
   check("الرد ⇒ answered", replied.status === 200 && replied.json.message.status === "answered" && replied.json.message.replies.length === 1);
+  check("عرض رئيس القسم بعد الرد يبقي اسم الطالب", replied.json.message.studentName === "طالب أول");
   const badAction = await call(confItemRoute.PATCH, "PATCH", `/api/messages/confidential/${stored.id}`, { cookie: head.token, id: stored.id, body: { action: "delete" } });
   check("لا إجراء حذف ⇒ 400", badAction.status === 400);
   const badId = await call(confItemRoute.PATCH, "PATCH", "/api/messages/confidential/../../etc", { cookie: head.token, id: "../../etc", body: { action: "read" } });
   check("معرّف غير صالح ⇒ 404", badId.status === 404);
-  const tracked = await call(trackRoute.POST, "POST", "/api/messages/confidential/track", { cookie: student.token, body: { ticket } });
-  check("الطالب يتابع المجهولة بإيصالها ويرى الرد", tracked.status === 200 && tracked.json.message.replies.length === 1 && tracked.json.message.status === "answered", tracked.json);
-  const trackLower = await call(trackRoute.POST, "POST", "/api/messages/confidential/track", { cookie: student.token, body: { ticket: ticket.toLowerCase() } });
-  check("الإيصال غير حساس للحالة", trackLower.status === 200);
-  const trackOther = await call(trackRoute.POST, "POST", "/api/messages/confidential/track", { cookie: student2.token, body: { ticket } });
-  check("أي طالب بالإيصال يصل للرسالة (الإيصال هو السر)", trackOther.status === 200);
-  const trackBad = await call(trackRoute.POST, "POST", "/api/messages/confidential/track", { cookie: student.token, body: { ticket: "CF-NOTAREALTICKET" } });
-  check("إيصال خاطئ ⇒ 404", trackBad.status === 404);
-  const trackAsTeacher = await call(trackRoute.POST, "POST", "/api/messages/confidential/track", { cookie: outsider.token, body: { ticket } });
-  check("المدرس العادي لا يتتبع ⇒ 403", trackAsTeacher.status === 403);
   const mine = await call(confRoute.GET, "GET", "/api/messages/confidential?mine=1", { cookie: student.token });
-  check("رسائلي: الطالب المجهول لا يرى المجهولة في حسابه", mine.status === 200 && mine.json.messages.length === 0);
+  check("رسائلي: الطالب يرى رسالته وردّ رئيس القسم في حسابه", mine.status === 200 && mine.json.messages.length === 1 && mine.json.messages[0].subject === subject && mine.json.messages[0].replies.length === 1 && mine.json.messages[0].status === "answered" && !("isAnonymous" in mine.json.messages[0]), mine.json);
   const mine2 = await call(confRoute.GET, "GET", "/api/messages/confidential?mine=1", { cookie: student2.token });
-  check("رسائلي: الطالب المسمّى يرى رسالته فقط", mine2.status === 200 && mine2.json.messages.length === 1 && mine2.json.messages[0].subject === "رسالة باسمي");
+  check("رسائلي: الطالب الآخر يرى رسالته فقط (لا يرى رسائل زملائه)", mine2.status === 200 && mine2.json.messages.length === 1 && mine2.json.messages[0].subject === "رسالة باسمي" && !JSON.stringify(mine2.json).includes(subject));
 
   section("⑦ السجل الدائم (إلحاق فقط)");
   let rejectedDelete = false;
@@ -252,26 +242,59 @@ async function main(): Promise<void> {
   }
   check("تعديل رد سابق مرفوض", rejectedReplyEdit);
   const afterAll = await storage.getDatabase();
-  check("الرسائل سليمة بعد المحاولات", afterAll.confidentialMessages.length === 2 && afterAll.confidentialMessages.some((m) => m.text === body));
+  check("الرسائل سليمة بعد المحاولات", afterAll.confidentialMessages.length === 3 && afterAll.confidentialMessages.some((m) => m.text === body));
 
-  section("⑧ ترحيل المخطط 8 ← 9");
+  section("⑧ ترحيل المخطط 8 ← 9 ← 10");
   const legacy = structuredClone(afterAll) as unknown as Record<string, any>;
   delete legacy.confidentialMessages;
   legacy.meta.schemaVersion = 8;
   const migrated = storage.migrateStored(legacy);
-  check("ترحيل المخطط 8 يضيف confidentialMessages فارغة", migrated !== null && Array.isArray(migrated.confidentialMessages) && migrated.confidentialMessages.length === 0 && migrated.meta.schemaVersion === 9);
+  check("ترحيل المخطط 8 يضيف confidentialMessages فارغة ويصل إلى 10", migrated !== null && Array.isArray(migrated.confidentialMessages) && migrated.confidentialMessages.length === 0 && migrated.meta.schemaVersion === 10);
+  const v9 = structuredClone(afterAll) as unknown as Record<string, any>;
+  v9.meta.schemaVersion = 9;
+  const old = { subject: "قديمة", text: "رسالة مجهولة قديمة قبل إلغاء الإرسال المجهول", status: "new", replies: [], createdAt: "2026-01-01T10:00:00.000Z", updatedAt: "2026-01-01T10:00:00.000Z" };
+  v9.confidentialMessages = [
+    { id: "cfm-aaaaaaaaaaaa", isAnonymous: true, studentId: null, studentName: null, studentNumber: null, ticketHash: "h".repeat(43), ...old },
+    { id: "cfm-bbbbbbbbbbbb", isAnonymous: false, studentId: "stu-x", studentName: "طالب قديم مسمّى", studentNumber: "2024001", ticketHash: null, ...old, subject: "مسمّاة قديمة" },
+  ];
+  const migrated10 = storage.migrateStored(v9);
+  const m10 = migrated10?.confidentialMessages ?? [];
+  check("ترحيل 9 ← 10: تُحذف isAnonymous وticketHash من كل الرسائل", migrated10 !== null && migrated10.meta.schemaVersion === 10 && m10.length === 2 && m10.every((m) => !("isAnonymous" in m) && !("ticketHash" in m)), m10);
+  check("المجهولة القديمة تبقى باسم عام بلا هوية، والمسمّاة تحتفظ باسمها ورقمها", m10[0]?.studentName === LEGACY_ANONYMOUS_NAME && m10[0]?.studentId === null && m10[1]?.studentName === "طالب قديم مسمّى" && m10[1]?.studentNumber === "2024001" && m10[1]?.studentId === "stu-x");
+  check("سلامة الرسائل بعد الترحيل نظيفة (المجهولة القديمة مسموحة باسمها العام فقط)", confidentialProblems({ confidentialMessages: m10 }).length === 0, confidentialProblems({ confidentialMessages: m10 }));
 
-  section("⑨ رمز غير مهيّأ");
+  section("⑨ الرمز الافتراضي 1234 وتجاوزه بمتغير البيئة");
   const saved = process.env.EDUMASTER_DEPT_HEAD_CODE;
   delete process.env.EDUMASTER_DEPT_HEAD_CODE;
   const fresh = await googleSignIn("teacher.two@hebron.edu", "د. مدرس ثانٍ", "g-teacher-2");
-  check("بلا رمز في الخادم لا يظهر الزر", (await me(fresh.token)).canActivateDeptHead === false);
-  const unconfigured = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "anything-goes-here" } });
-  check("بلا رمز مهيّأ ⇒ 503 ولا ترقية", unconfigured.status === 503 && (await storage.getDatabase()).users.find((u) => u.id === fresh.user.id)?.role === "instructor");
-  process.env.EDUMASTER_DEPT_HEAD_CODE = "change-me-please";
-  const placeholder = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "change-me-please" } });
-  check("رمز نموذجي (change-me) لا يُقبل أبداً", placeholder.status === 503);
-  process.env.EDUMASTER_DEPT_HEAD_CODE = saved;
+  check("بلا متغير بيئة يظهر الزر (الرمز الافتراضي مفعَّل)", (await me(fresh.token)).canActivateDeptHead === true);
+  const wrongDefault = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "anything-goes-here" } });
+  check("رمز خاطئ ⇒ 403 bad_code ولا ترقية", wrongDefault.status === 403 && wrongDefault.json.details?.code === "bad_code" && (await storage.getDatabase()).users.find((u) => u.id === fresh.user.id)?.role === "instructor", [wrongDefault.status, wrongDefault.json]);
+  const near = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "12345" } });
+  check("12345 و123 ليسا 1234 ⇒ 403", near.status === 403 && (await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "123" } })).status === 403);
+  const accepted = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "1234" } });
+  check("الرمز 1234 يُقبل ⇒ 200 وبلا خطأ 503", accepted.status === 200 && accepted.json.ok === true && accepted.json.user?.role === "dept_head" && accepted.json.redirect === "/teacher", [accepted.status, accepted.json]);
+  check("الحساب صار dept_head في القاعدة", (await storage.getDatabase()).users.find((u) => u.id === fresh.user.id)?.role === "dept_head");
+
+  process.env.EDUMASTER_DEPT_HEAD_CODE = "   ";
+  const blank = await googleSignIn("teacher.blank@hebron.edu", "د. مدرس فارغ", "g-teacher-blank");
+  const blankOk = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: blank.token, body: { code: "1234" } });
+  check("متغير بيئة فارغ/مسافات ⇒ يبقى الافتراضي 1234 مقبولاً", blankOk.status === 200 && blankOk.json.user?.role === "dept_head", [blankOk.status, blankOk.json]);
+
+  process.env.EDUMASTER_DEPT_HEAD_CODE = "5678";
+  const custom = await googleSignIn("teacher.three@hebron.edu", "د. مدرس ثالث", "g-teacher-3");
+  const oldDefault = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: custom.token, body: { code: "1234" } });
+  check("عند ضبط المتغير على 5678: 1234 لم يعد مقبولاً", oldDefault.status === 403 && oldDefault.json.details?.code === "bad_code", [oldDefault.status, oldDefault.json]);
+  const customOk = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: custom.token, body: { code: "5678" } });
+  check("والرمز المضبوط 5678 (قصير) مقبول بلا حد أدنى للطول", customOk.status === 200 && customOk.json.user?.role === "dept_head", [customOk.status, customOk.json]);
+
+  process.env.EDUMASTER_DEPT_HEAD_CODE = "1234";
+  const explicit = await googleSignIn("teacher.four@hebron.edu", "د. مدرس رابع", "g-teacher-4");
+  const explicitOk = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: explicit.token, body: { code: "1234" } });
+  check("ضبط EDUMASTER_DEPT_HEAD_CODE=1234 صراحةً يعمل (لا يُرفض كقيمة ضعيفة)", explicitOk.status === 200 && explicitOk.json.user?.role === "dept_head", [explicitOk.status, explicitOk.json]);
+
+  if (saved === undefined) delete process.env.EDUMASTER_DEPT_HEAD_CODE;
+  else process.env.EDUMASTER_DEPT_HEAD_CODE = saved;
 
   console.log(`\nالنتيجة: ${passed} نجحت، ${failed} فشلت`);
   if (failed > 0) process.exit(1);

@@ -48,7 +48,7 @@ export default function FloatingWidgets({ suppressed = false, onOpenMenu }: { su
   const { user } = useSession();
   const role = user?.role ?? null;
   const hasFeed = role === "student" || isTeacherRole(role);
-  const canDelete = role === "student";
+  const isStudent = role === "student";
   const unread = useUnreadCount();
   const exam = useExamActive();
   const [open, setOpen] = useState(false);
@@ -120,7 +120,7 @@ export default function FloatingWidgets({ suppressed = false, onOpenMenu }: { su
           </button>
         ) : null}
       </div>
-      {hasFeed ? <NotificationsCenter open={open} onClose={close} feed={feed} canDelete={canDelete} /> : null}
+      {hasFeed ? <NotificationsCenter open={open} onClose={close} feed={feed} isStudent={isStudent} /> : null}
     </>
   );
 }

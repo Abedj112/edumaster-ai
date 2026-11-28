@@ -16,7 +16,7 @@ export type RealtimeEvent =
   | { type: "poll_update"; sectionId: string; pollId: string; at: string }
   /** مسح طالب لرمز الحضور (للمدرس): تحديث صامت لقائمة الحاضرين لحظةً بلحظة. */
   | { type: "attendance_scan"; sectionId: string; scanned: number; at: string }
-  /** رسالة سرية جديدة (لرئيس القسم فقط): عدّاد بلا أي هوية، حتى للرسائل غير المجهولة. */
+  /** رسالة سرية جديدة (لرئيس القسم فقط): عدّاد بلا أي هوية للمرسِل. */
   | { type: "confidential_message"; count: number; at: string };
 
 type Listener = (event: RealtimeEvent) => void;

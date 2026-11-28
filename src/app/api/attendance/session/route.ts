@@ -1,7 +1,7 @@
 /**
  * جلسة الحضور بـ QR (مدرس المجموعة فقط).
  *  GET  /api/attendance/session?sectionId=…   → الجلسة المفتوحة (أو آخر جلسة) مع قائمة الحاضرين، ورمز QR الحالي إن كانت مفتوحة.
- *  POST /api/attendance/session { action:"start", sectionId, title?, lateAfterMinutes? }  → يفتح جلسة (رمزها يتجدد كل 8 ثوانٍ).
+ *  POST /api/attendance/session { action:"start", sectionId, title?, lateAfterMinutes? }  → يفتح جلسة (رمزها يتجدد كل 15 ثانية).
  *       /api/attendance/session { action:"end", sessionId, markAbsent? }                → ينهي الجلسة ويسجّل من لم يمسح غائباً
                                                                                        (markAbsent:false = التبديل إلى وضع التعبئة اليدوية: يغلق الجلسة بلا تسجيل غياب).
  * الرمز يُشتق من سر الخادم ولا يُخزَّن؛ كل استدعاء GET يعيد الرمز الحالي ومدة بقائه.

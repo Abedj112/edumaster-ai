@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * الحضور بـ QR: المدرس يفتح جلسة فيظهر رمز يتغير كل 8 ثوانٍ (صلاحية فعلية 8–10 ثوانٍ)، والطلبة يمسحونه من هواتفهم.
+ * الحضور بـ QR: المدرس يفتح جلسة فيظهر رمز يتغير كل 15 ثانية (صلاحية فعلية 15–17 ثانية)، والطلبة يمسحونه من هواتفهم.
  * القائمة تتحدث مباشرة (حدث لحظي + استطلاع قصير احتياطي)، وكل تسجيل يُكتب في كشف اليوم نفسه فيتحدث ملف Excel التراكمي.
  * المتأخر عن المهلة يُسجَّل «متأخراً» ويُحتسب غياباً في Excel. إنهاء الجلسة يسجّل من لم يمسح غائباً.
  */
@@ -15,6 +15,7 @@ import { readResult, useSession } from "@/components/session/SessionProvider";
 import { Button, Field, INPUT_CLASS, useToast } from "@/components/ui";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
 import type { SessionView } from "@/lib/attendanceQr";
+import { QR_PERIOD_MS, QR_PERIOD_SECONDS } from "@/lib/qrTiming";
 
 interface SessionResponse {
   session: SessionView | null;
@@ -23,6 +24,7 @@ interface SessionResponse {
 }
 
 const POLL_MS = 2500;
+/* مدة الدورة 15 ثانية: العدّاد التنازلي وشريط التقدم يعدّان منها في كل دورة (والخادم يعيد periodMs نفسها). */
 
 function timeOf(value: string | null): string {
   if (!value) return "";
@@ -179,7 +181,7 @@ const QrAttendance = forwardRef<QrAttendanceHandle, QrAttendanceProps>(function 
   };
 
   const session = data?.session ?? null;
-  const period = data?.qr?.periodMs ?? 8_000;
+  const period = data?.qr?.periodMs ?? QR_PERIOD_MS;
   const progress = Math.min(1, Math.max(0, remainingMs / period));
   const waiting = session ? Math.max(0, session.memberCount - session.scannedCount) : 0;
 
@@ -190,7 +192,7 @@ const QrAttendance = forwardRef<QrAttendanceHandle, QrAttendanceProps>(function 
           <IconTile icon={QrCode} tone="teal" size="md" />
           <div>
             <h2 className="text-base font-extrabold text-ink-900">الحضور بمسح QR</h2>
-            <p className="text-sm text-ink-600">رمز يتجدد كل 8 ثوانٍ، فلا ينفع تصويره وإرساله لغائب.</p>
+            <p className="text-sm text-ink-600">رمز يتجدد كل {QR_PERIOD_SECONDS} ثانية، فلا ينفع تصويره وإرساله لغائب.</p>
           </div>
         </div>
         {session ? (
@@ -233,7 +235,7 @@ const QrAttendance = forwardRef<QrAttendanceHandle, QrAttendanceProps>(function 
             <div className="relative rounded-2xl border border-ink-200 bg-white p-3">
               {image ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={image} alt="رمز QR للحضور (يتغير كل 8 ثوانٍ)" className="h-56 w-56" data-testid="qr-image" />
+                <img src={image} alt="رمز QR للحضور (يتغير كل 15 ثانية)" className="h-56 w-56" data-testid="qr-image" />
               ) : (
                 <div className="flex h-56 w-56 items-center justify-center text-sm text-ink-400">جارٍ توليد الرمز…</div>
               )}

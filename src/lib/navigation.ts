@@ -68,7 +68,7 @@ export function navFor(role: UserRole): NavGroup[] {
           { path: "/student", tab: "library", label: SOURCES_LABEL, icon: "library" },
           { path: "/student", tab: "polls", label: "الاستطلاعات", icon: "polls" },
           { path: "/student", tab: "quiz", label: "كويز المحاضرة", icon: "quiz" },
-          { path: "/student", tab: "ask", label: "سؤال مجهول للمدرس", icon: "ask" },
+          { path: "/student", tab: "ask", label: "سؤال مجهول للمدرس في المحاضرة", icon: "ask" },
           { path: "/student", tab: "confidential", label: "اسأل بسرية", icon: "confidential" },
           { path: "/student", tab: "plans", label: "خططي العلاجية", icon: "plans" },
           { path: "/student", tab: "messages", label: "رسائلي", icon: "messages" },
@@ -89,7 +89,7 @@ export function navFor(role: UserRole): NavGroup[] {
           ? ([
               { path: "/teacher", tab: "polls", label: "استطلاع مباشر", icon: "polls" },
               { path: "/teacher", tab: "quiz", label: "كويز مباشر", icon: "quiz" },
-              { path: "/teacher", tab: "ask", label: "أسئلة الطلبة", icon: "ask" },
+              { path: "/teacher", tab: "ask", label: "أسئلة الطلبة في المحاضرة", icon: "ask" },
               { path: "/teacher", tab: "attendance", label: "الحضور والغياب", icon: "attendance" },
             ] as NavItem[])
           : []),
@@ -101,7 +101,7 @@ export function navFor(role: UserRole): NavGroup[] {
         { path: "/teacher", tab: "questions", label: "بنك الأسئلة", icon: "questions" },
         { path: "/teacher", tab: "students", label: "تقدم الطلبة", icon: "students" },
         ...(instructor ? ([{ path: "/teacher", tab: "plans", label: "خطط علاجية مقترحة", icon: "plans" }] as NavItem[]) : []),
-        ...(instructor ? ([{ path: "/teacher", tab: "messages", label: "الرسائل والإشعارات", icon: "messages" }] as NavItem[]) : []),
+        ...(instructor ? ([{ path: "/teacher", tab: "messages", label: "سجل الرسائل", icon: "messages" }] as NavItem[]) : []),
         ...(role === "dept_head" ? ([{ path: "/teacher", tab: "confidential", label: "الرسائل السرية", icon: "confidential" }] as NavItem[]) : []),
       ],
     },

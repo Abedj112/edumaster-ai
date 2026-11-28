@@ -1,6 +1,6 @@
 /**
  * POST /api/auth/dept-head — { code } — تفعيل صلاحية رئيس القسم.
- * الشروط: جلسة مدرس (instructor) ببريد النطاق المؤسسي، والرمز يطابق EDUMASTER_DEPT_HEAD_CODE على الخادم.
+ * الشروط: جلسة مدرس (instructor) ببريد النطاق المؤسسي، والرمز يطابق رمز الخادم: الافتراضي 1234 أو قيمة EDUMASTER_DEPT_HEAD_CODE إن ضُبطت.
  * عند النجاح: يُرقّى الحساب إلى dept_head في القاعدة وتُعاد الجلسة موقَّعة بالدور الجديد في الاستجابة نفسها.
  * محدَّد المعدل لكل عميل ولكل حساب؛ رسالة الفشل واحدة لكل الأسباب بعد التحقق من الأهلية.
  */
@@ -9,7 +9,7 @@ import type { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { isSameOrigin, requireRole, setSessionCookie, toAuthUser } from "@/lib/auth";
-import { canActivateDeptHead, deptHeadCodeConfigured, verifyDeptHeadCode } from "@/lib/deptHead";
+import { canActivateDeptHead, verifyDeptHeadCode } from "@/lib/deptHead";
 import { ROLE_HOME } from "@/lib/demoAccounts";
 import { clientKey, fail, json, readJsonBody } from "@/lib/http";
 import { checkRateLimit } from "@/lib/rateLimit";
@@ -34,7 +34,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const byUser = checkRateLimit(`dept-head-user:${user.id}`, 5, 15 * 60_000);
   if (!byUser.allowed) return fail(429, "محاولات كثيرة لهذا الحساب، حاول بعد دقائق");
 
-  if (!deptHeadCodeConfigured()) return fail(503, "تفعيل رئيس القسم غير مهيّأ على الخادم", { code: "not_configured" });
   if (!canActivateDeptHead(user)) return fail(403, "هذه الصلاحية متاحة لبريد الجامعة المؤسسي فقط", { code: "not_eligible" });
 
   const body = await readJsonBody(request);

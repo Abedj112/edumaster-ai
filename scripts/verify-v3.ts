@@ -99,14 +99,14 @@ async function main(): Promise<void> {
   /* ───────────── 1) الحضور بـ QR ───────────── */
   section("1) الحضور بـ QR: رمز يتجدد كل 8 ثوانٍ مع سماح ≤ ثانيتين");
   const now = Date.now();
-  const slotBase = Math.floor(now / 8_000) * 8_000;
+  const slotBase = Math.floor(now / 15_000) * 15_000;
   const t1 = qr.currentToken("qrs-x", slotBase + 100);
   const t2 = qr.currentToken("qrs-x", slotBase + 8_100);
-  check("الرمز يتغير كل شريحة (8 ث)", t1.token !== t2.token && t1.periodMs === 8_000 && qr.QR_PERIOD_MS === 8_000);
-  check("بقية الصلاحية داخل الشريحة", t1.expiresInMs > 0 && t1.expiresInMs <= 8_000);
+  check("الرمز يتغير كل شريحة (15 ث)", t1.token !== t2.token && t1.periodMs === 15_000 && qr.QR_PERIOD_MS === 15_000);
+  check("بقية الصلاحية داخل الشريحة", t1.expiresInMs > 0 && t1.expiresInMs <= 15_000);
   check("الرمز الحالي مقبول", qr.verifyToken("qrs-x", t1.token, slotBase + 100) && qr.verifyToken("qrs-x", t1.token, slotBase + 7_999));
-  check("هامش السماح ≤ 2 ث: رمز الشريحة السابقة يُقبل في أول ثانيتين من الشريحة التالية", qr.QR_GRACE_MS === 2_000 && qr.verifyToken("qrs-x", t1.token, slotBase + 8_000 + 1_500) && qr.verifyToken("qrs-x", t1.token, slotBase + 8_000 + 2_000));
-  check("بعد الهامش (2.5 ث) أو بعد شريحتين يُرفض (منع تمرير الصورة لزميل غائب)", !qr.verifyToken("qrs-x", t1.token, slotBase + 8_000 + 2_500) && !qr.verifyToken("qrs-x", t1.token, slotBase + 16_100) && !qr.verifyToken("qrs-x", t1.token, now + 31_000));
+  check("هامش السماح ≤ 2 ث: رمز الشريحة السابقة يُقبل في أول ثانيتين من الشريحة التالية", qr.QR_GRACE_MS === 2_000 && qr.verifyToken("qrs-x", t1.token, slotBase + 15_000 + 1_500) && qr.verifyToken("qrs-x", t1.token, slotBase + 15_000 + 2_000));
+  check("بعد الهامش (2.5 ث) أو بعد شريحتين يُرفض (منع تمرير الصورة لزميل غائب)", !qr.verifyToken("qrs-x", t1.token, slotBase + 15_000 + 2_500) && !qr.verifyToken("qrs-x", t1.token, slotBase + 16_100) && !qr.verifyToken("qrs-x", t1.token, now + 31_000));
   check("رمز جلسة أخرى مرفوض · رمز عشوائي مرفوض", !qr.verifyToken("qrs-y", t1.token, now) && !qr.verifyToken("qrs-x", "x".repeat(22), now) && !qr.verifyToken("qrs-x", 123, now));
 
   const noAuthStart = await call(sessionRoute.POST, "POST", "/api/attendance/session", { body: { action: "start", sectionId: mine.id } });
@@ -122,7 +122,7 @@ async function main(): Promise<void> {
   check("المدرس يفتح الجلسة ⇒ 201", started.status === 201 && started.json.session?.open === true, started.json);
   const sessionId: string = started.json.session.id;
   const live = await call(sessionRoute.GET, "GET", `/api/attendance/session?sectionId=${mine.id}`, { cookie: teacher });
-  check("GET يعيد رابط QR بصفحة الطالب ومدة 8 ث", live.status === 200 && typeof live.json.qr?.url === "string" && live.json.qr.url.includes("/student/attend?s=") && live.json.qr.periodMs === 8_000, live.json);
+  check("GET يعيد رابط QR بصفحة الطالب ومدة 8 ث", live.status === 200 && typeof live.json.qr?.url === "string" && live.json.qr.url.includes("/student/attend?s=") && live.json.qr.periodMs === 15_000, live.json);
   check("الرمز غير مخزَّن في قاعدة البيانات", !JSON.stringify(await storage.getDatabase()).includes(new URL(live.json.qr.url).searchParams.get("t")!));
   const token: string = new URL(live.json.qr.url).searchParams.get("t")!;
 

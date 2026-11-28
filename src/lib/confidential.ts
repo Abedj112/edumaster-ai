@@ -1,17 +1,12 @@
 /**
- * الرسائل السرية «اسأل بسرية»: الطالب يكتب إلى رئيس القسم وحده؛ المدرس العادي وضمان الجودة والزملاء لا يرونها (403).
+ * الرسائل الخاصة «اسأل بسرية»: الطالب يكتب إلى رئيس القسم وحده؛ المدرس العادي وضمان الجودة والزملاء لا يرونها (403).
  *
- * ضمان إخفاء الهوية بالتصميم (isAnonymous = true):
- *  - السجل المخزَّن لا يحمل studentId ولا الاسم ولا الرقم الجامعي (كلها null)، ولا عنوان IP ولا وكيل المتصفح.
- *  - وقت الإنشاء يُقرَّب إلى الساعة حتى لا يُربط بسجل دخول الطالب.
- *  - حدّ المعدل في الذاكرة فقط بمفتاح الحساب، فلا يُكتب في القاعدة.
- *  - يتابع الطالب الرد بـ«إيصال» عشوائي يُعرض له مرة واحدة؛ يُخزَّن منه بصمة HMAC فقط (لا يُستنتج منها الطالب).
- * غير المجهولة تحمل اسم الطالب ورقمه ليراها رئيس القسم.
+ * الرسالة معرَّفة بالاسم دائماً (لا إرسال مجهول): تُخزَّن بمعرّف الطالب واسمه ورقمه الجامعي، ويظهر ذلك لرئيس القسم
+ * في كل رسالة، ويجد الطالب رسائله وردودها في حسابه.
  */
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
-import { deriveSecret } from "@/lib/auth";
 import { ApiError } from "@/lib/mutate";
 import { confidentialProblems } from "@/lib/confidentialCheck";
 import type { ConfidentialMessage, ConfidentialReply, ConfidentialStatus, EduMasterDatabase, ID, UserAccount } from "@/types/edumaster";
@@ -44,51 +39,26 @@ export function cleanReply(value: unknown): string {
   return clean(value, "الرد", 2, CONFIDENTIAL_REPLY_MAX);
 }
 
-/** بصمة الإيصال: HMAC بمفتاح مشتق من سر الخادم (لا تُعكس إلى الإيصال ولا تدل على الطالب). */
-export function ticketHash(ticket: string): string {
-  return createHmac("sha256", deriveSecret("confidential-ticket")).update(ticket.trim().toUpperCase()).digest("base64url");
-}
-
-function newTicket(): string {
-  return `${TICKET_PREFIX}${randomBytes(9).toString("base64url").toUpperCase().replace(/[-_]/g, "X")}`;
-}
-
-/** يقرّب الزمن إلى بداية الساعة (للمجهولة فقط). */
-function hourFloor(date: Date): string {
-  const copy = new Date(date.getTime());
-  copy.setUTCMinutes(0, 0, 0);
-  return copy.toISOString();
-}
-
 export interface SendResult {
   message: ConfidentialMessage;
-  /** يُعاد للمرسِل مرة واحدة فقط للمجهولة؛ لا يُخزَّن بنصه. */
-  ticket: string | null;
 }
 
 export function sendConfidential(
   draft: EduMasterDatabase,
   student: Pick<UserAccount, "id" | "studentId" | "displayName" | "studentNumber">,
-  input: { subject: unknown; text: unknown; anonymous: boolean },
+  input: { subject: unknown; text: unknown },
   now: Date = new Date(),
 ): SendResult {
   const subject = cleanSubject(input.subject);
   const text = cleanBody(input.text);
-  const stamp = input.anonymous ? hourFloor(now) : now.toISOString();
-  let ticket: string | null = null;
-  let hash: string | null = null;
-  if (input.anonymous) {
-    ticket = newTicket();
-    hash = ticketHash(ticket);
-  }
-  const record = student.studentId ? draft.students.find((item) => item.id === student.studentId) : undefined;
+  if (!student.studentId) throw new ApiError("الإرسال لحساب الطالب فقط", 403);
+  const stamp = now.toISOString();
+  const record = draft.students.find((item) => item.id === student.studentId);
   const message: ConfidentialMessage = {
     id: `cfm-${randomBytes(6).toString("hex")}`,
-    isAnonymous: input.anonymous,
-    studentId: input.anonymous ? null : student.studentId,
-    studentName: input.anonymous ? null : record?.name ?? student.displayName,
-    studentNumber: input.anonymous ? null : record?.studentNumber || student.studentNumber || null,
-    ticketHash: hash,
+    studentId: student.studentId,
+    studentName: record?.name ?? student.displayName,
+    studentNumber: record?.studentNumber || student.studentNumber || null,
     subject,
     text,
     status: "new",
@@ -97,14 +67,14 @@ export function sendConfidential(
     updatedAt: stamp,
   };
   draft.confidentialMessages.push(message);
-  return { message, ticket };
+  return { message };
 }
 
 /** ما يراه رئيس القسم. */
 export interface ConfidentialDeskView {
   id: ID;
-  isAnonymous: boolean;
-  senderLabel: string;
+  /** اسم الطالب دائماً (يظهر لرئيس القسم بوضوح) مع رقمه الجامعي. */
+  studentName: string;
   studentNumber: string | null;
   subject: string;
   text: string;
@@ -117,9 +87,8 @@ export interface ConfidentialDeskView {
 export function toDeskView(message: ConfidentialMessage): ConfidentialDeskView {
   return {
     id: message.id,
-    isAnonymous: message.isAnonymous,
-    senderLabel: message.isAnonymous ? "طالب مجهول" : message.studentName ?? "طالب",
-    studentNumber: message.isAnonymous ? null : message.studentNumber,
+    studentName: message.studentName,
+    studentNumber: message.studentNumber,
     subject: message.subject,
     text: message.text,
     status: message.status,
@@ -132,7 +101,6 @@ export function toDeskView(message: ConfidentialMessage): ConfidentialDeskView {
 /** ما يراه الطالب عن رسالته (لا شيء عن رئيس القسم بالاسم). */
 export interface ConfidentialStudentView {
   id: ID;
-  isAnonymous: boolean;
   subject: string;
   text: string;
   status: ConfidentialStatus;
@@ -141,24 +109,12 @@ export interface ConfidentialStudentView {
 }
 
 export function toStudentView(message: ConfidentialMessage): ConfidentialStudentView {
-  return { id: message.id, isAnonymous: message.isAnonymous, subject: message.subject, text: message.text, status: message.status, replies: message.replies, createdAt: message.createdAt };
+  return { id: message.id, subject: message.subject, text: message.text, status: message.status, replies: message.replies, createdAt: message.createdAt };
 }
 
-/** رسائل الطالب غير المجهولة فقط (المجهولة لا تُربط بحسابه أبداً). */
+/** رسائل الطالب نفسه (لا يرى أحد غيره رسائله). */
 export function messagesOfStudent(db: Pick<EduMasterDatabase, "confidentialMessages">, studentId: ID): ConfidentialMessage[] {
-  return db.confidentialMessages.filter((item) => !item.isAnonymous && item.studentId === studentId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-/** يجد رسالة مجهولة بإيصالها (مقارنة ثابتة الزمن على البصمات). */
-export function findByTicket(db: Pick<EduMasterDatabase, "confidentialMessages">, ticket: string): ConfidentialMessage | null {
-  const wanted = Buffer.from(ticketHash(ticket), "utf8");
-  let found: ConfidentialMessage | null = null;
-  for (const item of db.confidentialMessages) {
-    if (!item.ticketHash) continue;
-    const have = Buffer.from(item.ticketHash, "utf8");
-    if (have.length === wanted.length && timingSafeEqual(have, wanted)) found = item;
-  }
-  return found;
+  return db.confidentialMessages.filter((item) => item.studentId === studentId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function markRead(draft: EduMasterDatabase, id: string, now: Date = new Date()): ConfidentialMessage {

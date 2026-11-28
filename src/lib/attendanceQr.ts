@@ -1,9 +1,10 @@
 /**
- * الحضور بـ QR متجدد كل 8 ثوانٍ.
+ * الحضور بـ QR متجدد كل 15 ثانية.
  *
  * - الرمز = HMAC(سر مشتق من سر الخادم، معرّف الجلسة + رقم الشريحة الزمنية) ولا يُخزَّن أبداً: لا يمكن توقعه ولا تخمينه.
- * - الشريحة 8 ثوانٍ؛ يُقبل رمز الشريحة الحالية، ورمز الشريحة السابقة فقط خلال هامش سماح لا يتجاوز ثانيتين من بدء الشريحة الحالية
- *   (لتأخر الشبكة وزمن المسح). أقصى صلاحية فعلية إذن 10 ثوانٍ: تصوير الرمز وإرساله لزميل خارج القاعة يفشل فوراً.
+ * - الشريحة 15 ثانية؛ يُقبل رمز الشريحة الحالية، ورمز الشريحة السابقة فقط خلال هامش سماح لا يتجاوز ثانيتين من بدء الشريحة الحالية
+ *   (لتأخر الشبكة وزمن المسح، فلا يفشل المسح لحظة التبديل). أقصى صلاحية فعلية إذن 17 ثانية: تصوير الرمز وإرساله لزميل خارج القاعة يفشل سريعاً.
+ *   قيم التوقيت في `qrTiming.ts` (مشتركة مع واجهة المدرس).
  * - الفصل الحصري بين الوضعين: ما دامت جلسة QR مفتوحة يرفض الخادم التعديل اليدوي للكشف (409 qr_mode_active)،
  *   وحين لا توجد جلسة مفتوحة يرفض المسح (لا رمز صالح). التبديل إلى اليدوي يغلق الجلسة دون تسجيل أحد غائباً.
  * - المسح لا يتم إلا من حساب طالب عضو في المجموعة (جلسة دخول) ولمرة واحدة؛ المتأخر عن `lateAfterMinutes` يُسجَّل «متأخراً»
@@ -16,13 +17,12 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { deriveSecret } from "@/lib/auth";
 import { SESSION_MAX_MS, saveAttendance } from "@/lib/attendance";
 import { assertWritableSection } from "@/lib/groupState";
+import { QR_GRACE_MS, QR_PERIOD_MS } from "@/lib/qrTiming";
 import { ownedSection } from "@/lib/liveQuiz";
 import { ApiError } from "@/lib/mutate";
 import type { AttendanceMark, AttendanceSession, AttendanceSheet, AttendanceStatus, EduMasterDatabase, ID, Section } from "@/types/edumaster";
 
-export const QR_PERIOD_MS = 8_000;
-/** هامش السماح لرمز الشريحة السابقة (تأخر الشبكة): لا يتجاوز ثانيتين. */
-export const QR_GRACE_MS = 2_000;
+export { QR_GRACE_MS, QR_PERIOD_MS };
 export const LATE_MINUTES_DEFAULT = 10;
 export const LATE_MINUTES_MIN = 1;
 export const LATE_MINUTES_MAX = 120;

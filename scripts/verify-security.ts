@@ -176,7 +176,7 @@ async function main(): Promise<void> {
     qa: await demoCookie("usr-demo-muna"),
   };
   const INSTRUCTOR_ONLY = ["ai/generate", "anon-questions/[id]", "attendance", "attendance/session", "teacher/plans", "groups/[id]", "integrations/classroom", "integrations/classroom/callback", "lectures/[id]/scope", "lectures/upload", "live-quiz/[id]", "messages", "polls/[id]"];
-  const STUDENT_ONLY = ["attendance/scan", "groups/[id]/membership", "groups/join", "live-quiz/[id]/answer", "live-quiz/[id]/violation", "messages/direct", "messages/reply", "notifications/[id]", "polls/[id]/vote", "student/verification"];
+  const STUDENT_ONLY = ["attendance/scan", "groups/[id]/membership", "groups/join", "live-quiz/[id]/answer", "live-quiz/[id]/violation", "messages/direct", "messages/reply", "polls/[id]/vote", "student/verification"];
   const wrong: string[] = [];
   async function roleProbe(rels: string[], cookie: string, label: string): Promise<void> {
     for (const rel of rels) {
@@ -198,12 +198,18 @@ async function main(): Promise<void> {
   await roleProbe(INSTRUCTOR_ONLY, cookies.qa, "qa→");
   await roleProbe(STUDENT_ONLY, cookies.instructor, "instructor→");
   await roleProbe(STUDENT_ONLY, cookies.qa, "qa→");
-  /* الإشعارات: الطالب يقرأ ويحذف إشعاراته، والمدرس يقرأ وارده ويعلّمه مقروءاً فقط (حذف ⇒ 403)، وضمان الجودة لا يصل إطلاقاً. */
-  await roleProbe(["notifications"], cookies.qa, "qa→");
+  /* الإشعارات: الطالب والمدرس يقرآن ويحذفان إشعاراتهما هما فقط (المدرس: إخفاء بعد أرشفة)، وضمان الجودة لا يصل إطلاقاً. */
+  await roleProbe(["notifications", "notifications/[id]"], cookies.qa, "qa→");
   const notesRoute = await import("../src/app/api/notifications/route");
+  const noteOneRoute = await import("../src/app/api/notifications/[id]/route");
   const teacherDelete = await invoke(notesRoute.DELETE, "DELETE", "/api/notifications", { cookie: cookies.instructor, body: undefined });
-  if (teacherDelete.status !== 403) wrong.push(`instructor→ DELETE notifications → ${teacherDelete.status}`);
-  check("الطالب/ضمان الجودة لا يصلان لمسارات المدرس، والمدرس/ضمان الجودة لا يصلان لمسارات الطالب", wrong.length === 0, wrong);
+  if (teacherDelete.status !== 200) wrong.push(`instructor→ DELETE notifications → ${teacherDelete.status} (المتوقع 200 لوارده هو)`);
+  const teacherDeleteOne = await invoke(noteOneRoute.DELETE, "DELETE", "/api/notifications/ntf-not-his", { cookie: cookies.instructor, params: { id: "ntf-not-his" }, body: undefined });
+  if (teacherDeleteOne.status !== 404) wrong.push(`instructor→ DELETE notifications/[id] غريب → ${teacherDeleteOne.status} (المتوقع 404)`);
+  const studentDeleteOne = await invoke(noteOneRoute.DELETE, "DELETE", "/api/notifications/ntf-not-his", { cookie: cookies.student, params: { id: "ntf-not-his" }, body: undefined });
+  if (studentDeleteOne.status !== 404) wrong.push(`student→ DELETE notifications/[id] غريب → ${studentDeleteOne.status} (المتوقع 404)`);
+  check("مسار تتبّع الإيصالات المجهولة محذوف من المشروع", !fs.existsSync(path.join(apiRoot, "messages", "confidential", "track", "route.ts")));
+  check("الطالب/ضمان الجودة لا يصلان لمسارات المدرس، والمدرس/ضمان الجودة لا يصلان لمسارات الطالب، وحذف الإشعارات لصاحبها فقط", wrong.length === 0, wrong);
   const qaWrite = await invoke((await import("../src/app/api/questions/route")).POST, "POST", "/api/questions", { cookie: cookies.qa, body: {} });
   check("ضمان الجودة لا ينشئ أسئلة (قراءة فقط) ⇒ 403", qaWrite.status === 403, qaWrite.status);
   const studentQa = await invoke((await import("../src/app/api/qa/route")).GET, "GET", "/api/qa", { cookie: cookies.student });

@@ -75,7 +75,7 @@ export default function AnonSidePanel({ sectionId, onCount }: { sectionId: strin
       <div className="flex items-center justify-between gap-2 border-b border-ink-200 px-3 py-2.5">
         <h3 className="flex items-center gap-2 text-sm font-extrabold text-ink-900">
           <MessageCircleQuestion className="h-4 w-4 text-brand-600" aria-hidden />
-          أسئلة الطلبة
+          أسئلة الطلبة في المحاضرة
         </h3>
         <span className="chip bg-brand-700 text-white" role="status" aria-live="polite">
           <span className="ltr">{pending.length}</span> جديد

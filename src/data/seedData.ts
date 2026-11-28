@@ -43,7 +43,7 @@ import { createRng, roundTo } from "@/lib/random";
  *   • تحليلات جودة للقسم والكلية محسوبة من البيانات نفسها
  */
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 export const APP_VERSION = "3.0.0";
 export const SEED_TERM = "الفصل الأول 2026/2027";
 

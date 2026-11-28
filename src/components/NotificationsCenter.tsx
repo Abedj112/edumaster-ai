@@ -3,7 +3,9 @@
 /**
  * مركز الإشعارات: واجهة كاملة (Portal على document.body، fixed inset-0 z-[9999]) تعرض كل إشعارات المستخدم من الأحدث إلى الأقدم.
  *  - الطالب: إشعاراته الشخصية؛ تُعلَّم مقروءة تلقائياً بعد فتح النافذة، ولكل إشعار زر حذف، وفي الأعلى «حذف الكل» بتأكيد.
- *  - المدرس/رئيس القسم: وارد الطلبة من سجل المراسلات (للقراءة فقط؛ السجل دائم فلا حذف) مع «تحديد الكل كمقروء».
+ *  - المدرس/رئيس القسم: وارد الطلبة (رسائلهم وردودهم)، مع «تحديد الكل كمقروء» (يدوي بلا تعليم تلقائي) وزر حذف لكل إشعار
+ *    و«حذف الكل» بتأكيد مثل الطالب تماماً. حذف المدرس يُخفي الإشعار من هنا بعد أرشفة نسخة منه؛ الرسالة تبقى في «سجل الرسائل».
+ *  هذه النافذة هي المكان الوحيد للإشعارات؛ «سجل الرسائل» في لوحة المدرس للمراسلات فقط.
  * `useNotificationFeed` يملك الحالة ويزامن عدّاد unreadStore (الذي يغذّي شارة الجرس والشريط الجانبي) مع الخادم بعد كل تغيير.
  */
 
@@ -141,7 +143,7 @@ export function useNotificationFeed(enabled: boolean) {
 
 type Feed = ReturnType<typeof useNotificationFeed>;
 
-export default function NotificationsCenter({ open, onClose, feed, canDelete }: { open: boolean; onClose: () => void; feed: Feed; canDelete: boolean }) {
+export default function NotificationsCenter({ open, onClose, feed, isStudent }: { open: boolean; onClose: () => void; feed: Feed; isStudent: boolean }) {
   const router = useRouter();
   const toast = useToast();
   const [mounted, setMounted] = useState(false);
@@ -164,12 +166,12 @@ export default function NotificationsCenter({ open, onClose, feed, canDelete }: 
   const unreadIds = items.filter((item) => item.readAt === null).map((item) => item.id);
   const unreadKey = unreadIds.join(",");
   useEffect(() => {
-    if (!open || !canDelete || unreadIds.length === 0) return undefined;
+    if (!open || !isStudent || unreadIds.length === 0) return undefined;
     setFresh((current) => new Set([...current, ...unreadIds]));
     const timer = window.setTimeout(() => void markRead({ all: true }), AUTO_READ_DELAY_MS);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, canDelete, unreadKey]);
+  }, [open, isStudent, unreadKey]);
 
   useEffect(() => {
     if (!open) setFresh(new Set());
@@ -236,30 +238,26 @@ export default function NotificationsCenter({ open, onClose, feed, canDelete }: 
               تحديد الكل كمقروء
             </Button>
             <span className="flex-1" />
-            {canDelete ? (
-              confirmAll ? (
-                <span className="flex flex-wrap items-center gap-2" role="alertdialog" aria-label="تأكيد حذف كل الإشعارات" data-testid="notifications-delete-all-confirm">
-                  <span className="text-xs font-bold text-rose-800">حذف كل الإشعارات نهائياً؟</span>
-                  <Button small tone="danger" busy={busyAll} onClick={() => void deleteEverything()} data-testid="notifications-delete-all-yes">
-                    نعم، احذف الكل
-                  </Button>
-                  <Button small onClick={() => setConfirmAll(false)} disabled={busyAll} data-testid="notifications-delete-all-no">
-                    إلغاء
-                  </Button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmAll(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
-                  data-testid="notifications-delete-all"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                  حذف الكل
-                </button>
-              )
+            {confirmAll ? (
+              <span className="flex flex-wrap items-center gap-2" role="alertdialog" aria-label="تأكيد حذف كل الإشعارات" data-testid="notifications-delete-all-confirm">
+                <span className="text-xs font-bold text-rose-800">حذف كل الإشعارات نهائياً؟</span>
+                <Button small tone="danger" busy={busyAll} onClick={() => void deleteEverything()} data-testid="notifications-delete-all-yes">
+                  نعم، احذف الكل
+                </Button>
+                <Button small onClick={() => setConfirmAll(false)} disabled={busyAll} data-testid="notifications-delete-all-no">
+                  إلغاء
+                </Button>
+              </span>
             ) : (
-              <span className="text-xs text-ink-500">وارد المدرس سجل مراسلات دائم: يُعلَّم مقروءاً فقط</span>
+              <button
+                type="button"
+                onClick={() => setConfirmAll(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                data-testid="notifications-delete-all"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                حذف الكل
+              </button>
             )}
           </div>
         ) : null}
@@ -328,7 +326,7 @@ export default function NotificationsCenter({ open, onClose, feed, canDelete }: 
                     </div>
                     {actionable || isUnread ? (
                       <div className="mt-2 flex flex-wrap gap-2">
-                        {actionable && canDelete ? (
+                        {actionable && isStudent ? (
                           <Button
                             small
                             tone="primary"

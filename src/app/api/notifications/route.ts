@@ -1,7 +1,8 @@
 /**
- * GET    /api/notifications   ← الطالب: إشعاراته (الأحدث أولاً) + غير المقروء + ردوده · المدرس: وارد الطلبة (للقراءة فقط).
+ * GET    /api/notifications   ← الطالب: إشعاراته (الأحدث أولاً) + غير المقروء + ردوده · المدرس: وارد الطلبة الظاهر في مركز إشعاراته.
  * POST   /api/notifications   { id?: string, all?: boolean } ← تعليم كمقروء.
- * DELETE /api/notifications   ← الطالب: حذف كل إشعاراته هو (تُؤرشَف نسخة قبل الحذف) · المدرس: 403 (سجل دائم).
+ * DELETE /api/notifications   ← الطالب: حذف كل إشعاراته هو (تُؤرشَف نسخة قبل الحذف) · المدرس: إخفاء كل وارده من المركز
+ *                               (تُؤرشَف نسخة قبل الإخفاء، وتبقى الرسائل في «سجل الرسائل» المختوم).
  * كل مستخدم يرى ويعدّل ما يخصه فقط. حذف إشعار واحد: DELETE /api/notifications/[id].
  */
 
@@ -12,7 +13,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireRole } from "@/lib/auth";
 import { isTeacherRole } from "@/lib/roles";
 import { fail, isRecord, json, readJsonBody } from "@/lib/http";
-import { markRepliesRead, studentReplies, studentSent } from "@/lib/messages";
+import { clearTeacherNotifications, markRepliesRead, studentReplies, studentSent } from "@/lib/messages";
 import { studentFeed, teacherFeed, unreadCount } from "@/lib/notificationFeed";
 import { errorResponse, guardedUpdate } from "@/lib/mutate";
 
@@ -89,12 +90,24 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 }
 
-/** حذف كل إشعارات الطالب الحالي. تُؤرشَف نسخة منها في Neon ثم تُحذف، ويعود العدّاد المحدَّث (دائماً 0 بعد الحذف الكامل). */
+/**
+ * حذف كل إشعارات الحساب الحالي. الطالب: تُؤرشَف نسخة منها في Neon ثم تُحذف.
+ * المدرس/رئيس القسم: يُخفى كل واردٍ له من المركز بعد أرشفة نسخة منه (الرسائل تبقى في السجل المختوم).
+ * يعود العدّاد المحدَّث (دائماً 0 بعد الحذف الكامل).
+ */
 export async function DELETE(request: NextRequest): Promise<NextResponse> {
   const guard = await requireRole(request, ["student", "instructor"]);
   if (!guard.ok) return guard.response;
   if (guard.principal.kind === "user" && isTeacherRole(guard.principal.user.role)) {
-    return fail(403, "وارد المدرس سجل مراسلات دائم لا يُحذف؛ يمكنك تعليمه كمقروء فقط");
+    const teacherId = guard.principal.user.teacherId;
+    if (!teacherId) return fail(403, "الحساب غير مرتبط بسجل مدرس");
+    try {
+      const archived = new Set<string>();
+      const result = await guardedUpdate((draft) => clearTeacherNotifications(draft, teacherId, "all", archived), { recomputeQa: false, archiveTeacherClearedIds: archived });
+      return json({ ok: true, deleted: result.value, unread: 0, revision: result.revision });
+    } catch (error) {
+      return errorResponse(error, "تعذّر حذف الإشعارات");
+    }
   }
   const studentId = studentIdOf(guard);
   if (!studentId) return fail(403, "الحساب غير مرتبط بسجل طالب");

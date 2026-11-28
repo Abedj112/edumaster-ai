@@ -20,6 +20,7 @@ import { createInitialDatabase } from "@/data/initialDatabase";
 import { createSeedUsers } from "@/data/seedUsers";
 import { analyzeKnowledgeGraph } from "@/lib/graph";
 import { appendOnlyViolations } from "@/lib/appendOnly";
+import { LEGACY_ANONYMOUS_NAME } from "@/lib/confidentialCheck";
 import { validateDatabase } from "@/lib/integrity";
 import { PgConflictError, PgStore, createPgClient, isPostgresConfigured, type SqlClient } from "@/lib/db/pgStore";
 import { storageWarning } from "@/lib/db/policy";
@@ -30,6 +31,7 @@ import {
   type EduMasterDatabase,
   type StudentNotification,
   type SystemStatus,
+  type TeacherMessage,
 } from "@/types/edumaster";
 
 const DATA_FILE_NAME = "db.json";
@@ -227,7 +229,7 @@ function hasCoreShape(value: unknown): value is Record<string, unknown> & { meta
 export function migrateStored(value: unknown): EduMasterDatabase | null {
   if (!hasCoreShape(value)) return null;
   let version = value.meta.schemaVersion;
-  if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8) return null;
+  if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9) return null;
   const migrated = { ...value } as Record<string, unknown>;
   migrated.meta = { ...value.meta };
 
@@ -274,6 +276,17 @@ export function migrateStored(value: unknown): EduMasterDatabase | null {
     /* المخطط 9: دور رئيس القسم والرسائل السرية (مصفوفة فارغة؛ الحسابات الحالية لا تتغير أدوارها). */
     if (!Array.isArray(migrated.teacherPlans)) return null;
     if (!Array.isArray(migrated.confidentialMessages)) migrated.confidentialMessages = [];
+    version = 9;
+  }
+  if (version === 9) {
+    /* المخطط 10: إلغاء الإرسال المجهول في «اسأل بسرية». تُحذف الحقول isAnonymous وticketHash من كل رسالة؛ والرسائل القديمة
+       المجهولة (بلا هوية أصلاً) تبقى في السجل الدائم باسم عام، ولا تعود هناك إيصالات متابعة. */
+    if (!Array.isArray(migrated.confidentialMessages)) return null;
+    migrated.confidentialMessages = (migrated.confidentialMessages as Array<Record<string, unknown>>).map((item) => {
+      const { isAnonymous: _isAnonymous, ticketHash: _ticketHash, ...rest } = item;
+      const studentName = typeof rest.studentName === "string" && rest.studentName.trim() ? rest.studentName : LEGACY_ANONYMOUS_NAME;
+      return { ...rest, studentId: typeof rest.studentId === "string" ? rest.studentId : null, studentName, studentNumber: typeof rest.studentNumber === "string" ? rest.studentNumber : null };
+    });
   }
   const result = migrated as unknown as EduMasterDatabase;
   result.meta = { ...result.meta, schemaVersion: SCHEMA_VERSION, appVersion: APP_VERSION };
@@ -404,6 +417,11 @@ export interface UpdateOptions {
    * تُؤرشَف نسخة منها في سجل الأرشيف قبل الحذف، ويُسمح لها وحدها بتجاوز حارس «الإلحاق فقط».
    */
   removableNotificationIds?: Set<string>;
+  /**
+   * معرّفات رسائل المدرس الواردة التي يخفيها هذا التعديل من مركز إشعاراته (يملؤها `mutator` نفسه).
+   * تُؤرشَف نسخة منها قبل الإخفاء؛ والرسائل تبقى في السجل المختوم (لا حذف فعلي).
+   */
+  archiveTeacherClearedIds?: Set<string>;
 }
 
 export function updateDatabase(
@@ -428,8 +446,11 @@ export function updateDatabase(
         throw new Error(`سجل الرسائل والأسئلة والإشعارات غير قابل للحذف أو التعديل: ${violations.slice(0, 3).join(" · ")}`);
       }
       const purged = current.notifications.filter((note) => removable.has(note.id));
+      const clearedIds = options.archiveTeacherClearedIds ?? new Set<string>();
+      const teacherCleared = current.messages.filter((message) => clearedIds.has(message.id));
       try {
         if (purged.length > 0) await archiveRemovedNotifications(purged);
+        if (teacherCleared.length > 0) await archiveTeacherClearedNotifications(teacherCleared);
         await persist(result, current, purged.length > 0 ? { allowPurge: true } : {});
       } catch (error) {
         /* نسخة أخرى كتبت قبلنا (PostgreSQL متعدد النسخ): أعد قراءة الأحدث ثم أعد تنفيذ التعديل عليها. */
@@ -507,6 +528,20 @@ async function archiveRemovedNotifications(notes: StudentNotification[]): Promis
   await fs.mkdir(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   await fs.writeFile(path.join(dir, `deleted-notifications-${stamp}-${notes[0]?.id ?? "x"}.json`), JSON.stringify(payload, null, 2), { encoding: "utf8", flag: "wx" });
+}
+
+/** نسخة أرشيفية من وارد المدرس الذي أخفاه من مركز الإشعارات (قبل الإخفاء): الأصل يبقى في السجل المختوم أيضاً. */
+async function archiveTeacherClearedNotifications(messages: TeacherMessage[]): Promise<void> {
+  const payload = { archivedAt: new Date().toISOString(), reason: "teacher-cleared-notifications", messages };
+  if (state.mode === "postgres") {
+    await (await getPgStore()).archive("teacher-notification-clear", payload);
+    return;
+  }
+  if (state.mode !== "file") return;
+  const dir = path.join(getDataDir(), "message-archive");
+  await fs.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await fs.writeFile(path.join(dir, `teacher-cleared-notifications-${stamp}-${messages[0]?.id ?? "x"}.json`), JSON.stringify(payload, null, 2), { encoding: "utf8", flag: "wx" });
 }
 
 /** يكتب نسخة دائمة من الرسائل والأسئلة والإشعارات في `message-archive/` قبل أي إعادة تهيئة شاملة. */

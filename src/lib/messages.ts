@@ -235,6 +235,24 @@ export function markRepliesRead(draft: EduMasterDatabase, teacherId: ID, ids: re
   return changed;
 }
 
+/**
+ * إخفاء وارد المدرس من «مركز الإشعارات» (الحذف الذي يراه المدرس). `ids`: معرّفات محددة أو "all".
+ * يطال وارد هذا المدرس وحده (direction=in)، ويملأ `archived` بمعرّفات ما أُخفي ليُؤرشَف قبل الحفظ. الرسالة نفسها تبقى
+ * في السجل المختوم (سجل الرسائل وعند الطالب). تُعاد عدد ما أُخفي فعلاً.
+ */
+export function clearTeacherNotifications(draft: EduMasterDatabase, teacherId: ID, ids: readonly string[] | "all", archived: Set<string>, now: Date = new Date()): number {
+  let changed = 0;
+  for (const item of draft.messages) {
+    if (item.teacherId !== teacherId || item.direction !== "in" || item.teacherClearedAt) continue;
+    if (ids === "all" || ids.includes(item.id)) {
+      item.teacherClearedAt = now.toISOString();
+      archived.add(item.id);
+      changed += 1;
+    }
+  }
+  return changed;
+}
+
 /* ───────── عروض الواجهة ───────── */
 
 export interface ReplyView {
@@ -287,7 +305,8 @@ export function buildMessageLog(db: EduMasterDatabase, teacherId: ID | null, sec
     if (note.messageId && note.readAt !== null) readByMessage.set(note.messageId, (readByMessage.get(note.messageId) ?? 0) + 1);
   }
   const items = mine
-    .filter((item) => item.direction === "out")
+    /* «سجل الرسائل» مراسلات المدرس فقط (kind=message)؛ الإشعارات التلقائية (مادة، كويز، غياب…) ليست هنا. */
+    .filter((item) => item.direction === "out" && item.kind === "message")
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((item): MessageLogItem => {
       const section = db.sections.find((s) => s.id === item.sectionId);

@@ -252,7 +252,9 @@ async function main(): Promise<void> {
   const afterCount = (await storage.getDatabase()).notifications.filter((n) => n.kind === "absence").length;
   check("إعادة حفظ نفس الكشف لا تكرّر إشعار الغياب", beforeCount === afterCount, [beforeCount, afterCount]);
   const inLog = await call(messagesRoute.GET, "GET", `/api/messages?sectionId=${g.id}`, { cookie: sami });
-  check("إشعارات الغياب تظهر في سجل المدرس", inLog.json.items.some((i: { kind: string }) => i.kind === "absence"));
+  check("إشعارات الغياب التلقائية لا تظهر في «سجل الرسائل» (مراسلات المدرس فقط)", inLog.status === 200 && !inLog.json.items.some((i: { kind: string }) => i.kind === "absence"));
+  const teacherCenter = await call(notificationsRoute.GET, "GET", "/api/notifications", { cookie: sami });
+  check("ولا تظهر في مركز إشعارات المدرس (وارد الطلبة فقط)", teacherCenter.status === 200 && !teacherCenter.json.notifications.some((n: { kind: string }) => n.kind === "absence"));
   const layanInbox = await call(notificationsRoute.GET, "GET", "/api/notifications", { cookie: sara });
   check("الغائب يستلم الإشعار في صندوقه", layanInbox.json.notifications.some((n: { kind: string; title: string }) => n.kind === "absence" && n.title === "تم تسجيل غيابك في هذه المحاضرة"));
 
@@ -293,7 +295,7 @@ async function main(): Promise<void> {
   const quizId = quizCreate.json.quiz?.id as string;
   check("إطلاق كويز ⇒ 201", quizCreate.status === 201 && quizCreate.json.quiz.status === "live", quizCreate.json);
   const inbox2 = await call(notificationsRoute.GET, "GET", "/api/notifications", { cookie: layan });
-  check("إطلاق الكويز يُشعر الطلبة تلقائياً ويظهر في سجل المدرس", inbox2.json.notifications.some((n: { kind: string }) => n.kind === "quiz_launched") && (await call(messagesRoute.GET, "GET", `/api/messages?sectionId=${g.id}`, { cookie: sami })).json.items.some((i: { kind: string }) => i.kind === "quiz_launched"));
+  check("إطلاق الكويز يُشعر الطلبة تلقائياً ولا يظهر في «سجل الرسائل» عند المدرس", inbox2.json.notifications.some((n: { kind: string }) => n.kind === "quiz_launched") && !(await call(messagesRoute.GET, "GET", `/api/messages?sectionId=${g.id}`, { cookie: sami })).json.items.some((i: { kind: string }) => i.kind === "quiz_launched"));
   const upd = await call(groupRoute.PATCH, "PATCH", `/api/groups/${g.id}`, { cookie: sami, body: { action: "update", courseName: "هياكل بيانات 2" }, context: ctx(g.id) });
   const inbox3 = await call(notificationsRoute.GET, "GET", "/api/notifications", { cookie: sara });
   check("تعديل بيانات المساق يُشعر الطلبة (group_update)", upd.status === 200 && inbox3.json.notifications.some((n: { kind: string }) => n.kind === "group_update"), upd.json.error);

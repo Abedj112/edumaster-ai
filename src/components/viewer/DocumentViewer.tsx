@@ -258,7 +258,7 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
           {fullscreen ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
         </Button>
         {hasSide ? (
-          <Button small tone={side ? "primary" : "secondary"} onClick={() => setSide((value) => !value)} aria-pressed={side} aria-label={role === "teacher" ? "لوحة أسئلة الطلبة" : "لوحة الأسئلة والاستطلاع"} data-testid="viewer-side-toggle">
+          <Button small tone={side ? "primary" : "secondary"} onClick={() => setSide((value) => !value)} aria-pressed={side} aria-label={role === "teacher" ? "لوحة أسئلة الطلبة في المحاضرة" : "لوحة الأسئلة والاستطلاع"} data-testid="viewer-side-toggle">
             {side ? <PanelLeftClose className="h-4 w-4" aria-hidden /> : <SideIcon className="h-4 w-4" aria-hidden />}
             {role === "teacher" && newCount > 0 ? <span className="ltr rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{newCount}</span> : null}
           </Button>
