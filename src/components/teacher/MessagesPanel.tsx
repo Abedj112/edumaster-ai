@@ -17,6 +17,7 @@ import type { GroupMember } from "@/lib/groupViews";
 import { KIND_LABELS, KIND_TONES } from "@/lib/notificationKinds";
 import { MESSAGE_BODY_MAX, MESSAGE_TITLE_MAX } from "@/lib/messageLimits";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { InboxItem, MessageLogItem } from "@/lib/messages";
 
 const POLL_MS = 8000;
@@ -78,12 +79,7 @@ export default function MessagesPanel() {
 
   useRealtimeRefresh(() => void load(), ["student_message"]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  useVisiblePolling(() => void load(), POLL_MS);
 
   const send = async () => {
     if (busy) return;

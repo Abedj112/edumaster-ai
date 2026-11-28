@@ -14,6 +14,7 @@ import IconTile from "@/components/IconTile";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { Button, Field, INPUT_CLASS, useToast } from "@/components/ui";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { SessionView } from "@/lib/attendanceQr";
 import { QR_PERIOD_MS, QR_PERIOD_SECONDS } from "@/lib/qrTiming";
 
@@ -112,23 +113,19 @@ const QrAttendance = forwardRef<QrAttendanceHandle, QrAttendanceProps>(function 
   );
 
   /* استطلاع قصير أثناء فتح الجلسة (احتياط للحدث اللحظي، ويجلب الرمز الجديد عند كل تجديد). */
-  useEffect(() => {
-    if (!open) return undefined;
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [open, load]);
+  useVisiblePolling(() => void load(), POLL_MS, open);
   useRealtimeRefresh(() => void load(), ["attendance_scan"]);
 
   /* عدّاد تنازلي وإعادة جلب فور انتهاء الرمز. */
-  useEffect(() => {
-    if (!open) return undefined;
-    const timer = window.setInterval(() => {
+  useVisiblePolling(
+    () => {
       const left = Math.max(0, expiresAt.current - Date.now());
       setRemainingMs(left);
       if (left === 0) void load();
-    }, 200);
-    return () => window.clearInterval(timer);
-  }, [open, load]);
+    },
+    200,
+    open,
+  );
 
   const url = data?.qr?.url ?? null;
   useEffect(() => {

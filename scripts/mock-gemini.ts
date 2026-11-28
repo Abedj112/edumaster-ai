@@ -23,6 +23,12 @@ export interface MockOptions {
   failEmbeddings?: boolean;
   /** تأخير مصطنع بالمللي ثانية. */
   latencyMs?: number;
+  /** نماذج ترفض thinkingConfig بخطأ 400 (تحاكي نماذج لا تعمل إلا في وضع التفكير). */
+  rejectThinkingModels?: readonly string[];
+  /** فاصل زمني بين أجزاء البث (ms) لقياس أول جزء مقابل الاكتمال. الافتراضي 25. */
+  streamDelayMs?: number;
+  /** يُنهي البث بخطأ بعد هذا العدد من الأجزاء (لاختبار انقطاع منتصف الإجابة). */
+  failStreamAfterChunks?: number;
 }
 
 export interface MockLogEntry {
@@ -41,11 +47,18 @@ export interface MockLogEntry {
   taskType: string | null;
   /** نص الطلب كما وصل (للتحقق من عدم تسريب بيانات شخصية). */
   prompt?: string;
+  /** thinkingConfig.thinkingBudget كما وصل (null إن غاب). */
+  thinkingBudget: number | null;
+  /** هل كان الطلب بثاً (streamGenerateContent)؟ */
+  streaming: boolean;
+  /** نص التعليمات (systemInstruction) للتحقق من الدور. */
+  system?: string;
 }
 
 const DIMS = 768;
 
 function roleOf(system: string): string {
+  if (system.includes("المساعد الدراسي")) return "tutor";
   if (system.includes("محلل محتوى")) return "extractor";
   if (system.includes("واضع أسئلة")) return "questioner";
   if (system.includes("مقيّم دلالي")) return "evaluator";
@@ -95,6 +108,13 @@ function hasUppercaseTypes(schema: unknown): boolean {
   }
   if (record.items) return hasUppercaseTypes(record.items);
   return true;
+}
+
+/** إجابة نصية حرة للمساعد الدراسي: كلمات كافية للبث على عدة أجزاء، وتحوي مقتطفاً من الطلب للتحقق من السياق. */
+function tutorText(prompt: string): string {
+  const page = /الصفحة (\d+)/.exec(prompt)?.[1] ?? "؟";
+  const sample = (/=== الصفحة الحالية[^=]*===\n([^\n]{0,80})/.exec(prompt)?.[1] ?? "").trim();
+  return `إجابة المساعد الدراسي التجريبية عن الصفحة ${page}. - النقطة الأولى هي ${sample}. - النقطة الثانية تتعلق بالمفهوم الرئيسي. - النقطة الثالثة تلخّص الفكرة بإيجاز.`;
 }
 
 function answerFor(role: string, prompt: string): unknown {
@@ -184,7 +204,7 @@ export async function startMockGemini(port = 0, options: MockOptions = {}): Prom
       const finish = (): void => {
         const url = request.url ?? "";
         if (request.method === "GET" && url === "/_debug/log") return respond(200, log);
-        const match = /^\/v1beta\/models\/([^:]+):(generateContent|batchEmbedContents)$/.exec(url);
+        const match = /^\/v1beta\/models\/([^:]+):(generateContent|streamGenerateContent|batchEmbedContents)(?:\?.*)?$/.exec(url);
         if (request.method !== "POST" || !match) return respond(404, { error: { code: 404, message: "not found" } });
         const model = decodeURIComponent(match[1] ?? "");
         const action = match[2];
@@ -203,6 +223,7 @@ export async function startMockGemini(port = 0, options: MockOptions = {}): Prom
             kind: "embed", model, status, role: "embed", temperature: null, maxOutputTokens: null, mimeType: null,
             hasSystemInstruction: false, schemaType: null, schemaHasUppercaseTypes: false, apiKeyHeader,
             batchSize: requests.length, taskType: typeof requests[0]?.taskType === "string" ? (requests[0]?.taskType as string) : null,
+            thinkingBudget: null, streaming: false,
           });
           if (options.failEmbeddings) return respond(500, { error: { code: 500, message: "embedding backend down" } });
           const embeddings = requests.map((item) => {
@@ -227,6 +248,9 @@ export async function startMockGemini(port = 0, options: MockOptions = {}): Prom
           schemaType: typeof (schema as { type?: unknown } | undefined)?.type === "string" ? ((schema as { type: string }).type) : null,
           schemaHasUppercaseTypes: hasUppercaseTypes(schema),
           apiKeyHeader, batchSize: 0, taskType: null,
+          thinkingBudget: typeof (config.thinkingConfig as { thinkingBudget?: unknown } | undefined)?.thinkingBudget === "number" ? ((config.thinkingConfig as { thinkingBudget: number }).thinkingBudget) : null,
+          streaming: action === "streamGenerateContent",
+          system,
         };
         if ((options.unavailableModels ?? []).includes(model)) {
           entry.status = 404;
@@ -238,9 +262,43 @@ export async function startMockGemini(port = 0, options: MockOptions = {}): Prom
           log.push(entry);
           return respond(400, { error: { code: 400, message: 'Invalid JSON payload received. Unknown name "responseSchema" at generation_config', status: "INVALID_ARGUMENT" } });
         }
+        if (config.thinkingConfig !== undefined && (options.rejectThinkingModels ?? []).includes(model)) {
+          entry.status = 400;
+          log.push(entry);
+          return respond(400, { error: { code: 400, message: "Budget 0 is invalid. This model only works in thinking mode (thinking_config.thinking_budget).", status: "INVALID_ARGUMENT" } });
+        }
         entry.prompt = prompt;
         log.push(entry);
-        const text = JSON.stringify(answerFor(role, prompt));
+        if (action === "streamGenerateContent") {
+          const full = role === "tutor" ? tutorText(prompt) : JSON.stringify(answerFor(role, prompt));
+          const words = full.split(/(?<=\s)/u);
+          const parts: string[] = [];
+          for (let at = 0; at < words.length; at += 3) parts.push(words.slice(at, at + 3).join(""));
+          response.statusCode = 200;
+          response.setHeader("content-type", "text/event-stream");
+          response.setHeader("cache-control", "no-cache");
+          const delay = options.streamDelayMs ?? 25;
+          let sent = 0;
+          const pump = (): void => {
+            if (options.failStreamAfterChunks !== undefined && sent >= options.failStreamAfterChunks) {
+              response.write(`data: ${JSON.stringify({ error: { code: 500, message: "stream interrupted" } })}\r\n\r\n`);
+              response.end();
+              return;
+            }
+            const part = parts[sent];
+            if (part === undefined) {
+              response.end();
+              return;
+            }
+            sent += 1;
+            const last = sent >= parts.length;
+            response.write(`data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: part }] }, ...(last ? { finishReason: "STOP" } : {}) }] })}\r\n\r\n`);
+            setTimeout(pump, delay);
+          };
+          pump();
+          return undefined;
+        }
+        const text = role === "tutor" ? tutorText(prompt) : JSON.stringify(answerFor(role, prompt));
         return respond(200, { candidates: [{ content: { parts: [{ text }] }, finishReason: "STOP" }] });
       };
       if (options.latencyMs && options.latencyMs > 0) setTimeout(finish, options.latencyMs);

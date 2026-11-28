@@ -15,6 +15,7 @@ import { readResult, useSession } from "@/components/session/SessionProvider";
 import { GroupPicker, GroupsGate, useTeacherGroups, pickInitialGroup, useGroupParam } from "@/components/teacher/useTeacherGroups";
 import { Button, Spinner, useToast } from "@/components/ui";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { AnonQuestionView } from "@/lib/anonQuestions";
 import { isRealtimeConnected } from "@/lib/realtimeClient";
 
@@ -82,13 +83,10 @@ export default function AnonQuestionsPanel() {
 
   useRealtimeRefresh(() => void load(), ["anon_question"]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNow(Date.now());
-      if (document.visibilityState === "visible") void load();
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  useVisiblePolling(() => {
+    setNow(Date.now());
+    void load();
+  }, POLL_MS);
 
   const setStatus = async (id: string, status: "new" | "answered" | "dismissed") => {
     setQuestions((current) => (current ? current.map((item) => (item.id === id ? { ...item, status } : item)) : current));

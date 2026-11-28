@@ -14,6 +14,7 @@ import { readResult, useSession } from "@/components/session/SessionProvider";
 import { GroupPicker, GroupsGate, pickInitialGroup, useGroupParam, useTeacherGroups } from "@/components/teacher/useTeacherGroups";
 import { Button, Field, INPUT_CLASS, Spinner, useToast } from "@/components/ui";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import { POLL_MAX_OPTIONS, POLL_MIN_OPTIONS, POLL_OPTION_MAX, POLL_QUESTION_MAX } from "@/lib/pollLimits";
 import type { TeacherPollView } from "@/lib/polls";
 
@@ -58,12 +59,7 @@ export default function PollsPanel() {
 
   useRealtimeRefresh(() => void load(), ["poll_vote"]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  useVisiblePolling(() => void load(), POLL_MS);
 
   const active = polls?.find((poll) => poll.status === "open") ?? null;
   const history = (polls ?? []).filter((poll) => poll.status === "closed");
@@ -92,12 +88,27 @@ export default function PollsPanel() {
 
   const patch = async (poll: TeacherPollView, body: Record<string, unknown>, key: string) => {
     setBusy(`${key}:${poll.id}`);
+    /* تحديث فوري في الواجهة قبل وصول رد الخادم؛ يُسترجَع عند الفشل ثم يُصالَح بـ load(). */
+    const before = polls;
+    setPolls((current) =>
+      current
+        ? current.map((item) =>
+            item.id === poll.id
+              ? { ...item, ...(body.action === "close" ? { status: "closed" as const, closedAt: new Date().toISOString() } : {}), ...(typeof body.shareResults === "boolean" ? { shareResults: body.shareResults } : {}) }
+              : item,
+          )
+        : current,
+    );
     try {
       const result = await readResult<unknown>(await apiFetch(`/api/polls/${encodeURIComponent(poll.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
-      if (!result.ok) toast.error(result.error ?? "تعذّر تحديث الاستطلاع");
+      if (!result.ok) {
+        toast.error(result.error ?? "تعذّر تحديث الاستطلاع");
+        setPolls(before);
+      }
       await load();
     } catch {
       toast.error("تعذّر الاتصال بالخادم");
+      setPolls(before);
     } finally {
       setBusy(null);
     }
@@ -105,12 +116,18 @@ export default function PollsPanel() {
 
   const remove = async (poll: TeacherPollView) => {
     setBusy(`delete:${poll.id}`);
+    const before = polls;
+    setPolls((current) => (current ? current.filter((item) => item.id !== poll.id) : current));
     try {
       const result = await readResult<unknown>(await apiFetch(`/api/polls/${encodeURIComponent(poll.id)}`, { method: "DELETE" }));
-      if (!result.ok) toast.error(result.error ?? "تعذّر حذف الاستطلاع");
+      if (!result.ok) {
+        toast.error(result.error ?? "تعذّر حذف الاستطلاع");
+        setPolls(before);
+      }
       await load();
     } catch {
       toast.error("تعذّر الاتصال بالخادم");
+      setPolls(before);
     } finally {
       setBusy(null);
     }

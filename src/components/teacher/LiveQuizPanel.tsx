@@ -13,6 +13,7 @@ import { readResult, useSession } from "@/components/session/SessionProvider";
 import { GroupPicker, GroupsGate, useTeacherGroups, pickInitialGroup, useGroupParam } from "@/components/teacher/useTeacherGroups";
 import { Button, Field, INPUT_CLASS, Spinner, useToast } from "@/components/ui";
 import type { QuizQuestionResult, TeacherQuizView } from "@/lib/liveQuiz";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 
 interface DraftQuestion {
   key: number;
@@ -189,12 +190,7 @@ export default function LiveQuizPanel() {
 
   const liveQuiz = useMemo(() => quizzes?.find((quiz) => quiz.status === "live") ?? null, [quizzes]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, liveQuiz ? LIVE_POLL_MS : IDLE_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load, liveQuiz]);
+  useVisiblePolling(() => void load(), liveQuiz ? LIVE_POLL_MS : IDLE_POLL_MS);
 
   const send = async (key: string, url: string, method: "POST" | "PATCH", body: unknown, success: string): Promise<boolean> => {
     setBusy(key);
@@ -205,6 +201,9 @@ export default function LiveQuizPanel() {
         return false;
       }
       toast.success(success);
+      /* يُطبَّق الكويز العائد فوراً (إطلاق/إغلاق يظهر بلا انتظار جولة جلب ثانية) ثم تُصالَح القائمة بـ load(). */
+      const returned = result.data?.quiz ?? null;
+      if (returned) setQuizzes((current) => (current ? (current.some((item) => item.id === returned.id) ? current.map((item) => (item.id === returned.id ? returned : item)) : [returned, ...current]) : current));
       await load();
       return true;
     } catch {

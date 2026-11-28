@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { StudentQuizView } from "@/lib/liveQuiz";
 
 export interface QuizzesState {
@@ -40,16 +41,7 @@ export function useStudentQuizzes(active: boolean): { state: QuizzesState | null
   useRealtimeRefresh(() => void reload(), ["notification"]);
 
   const hasLive = (state?.live.length ?? 0) > 0;
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const timer = window.setInterval(
-      () => {
-        if (document.visibilityState === "visible") void reload();
-      },
-      hasLive || active ? 3000 : 10_000,
-    );
-    return () => window.clearInterval(timer);
-  }, [enabled, hasLive, active, reload]);
+  useVisiblePolling(() => void reload(), hasLive || active ? 3000 : 10_000, enabled);
 
   const replace = useCallback((quiz: StudentQuizView) => {
     setState((current) => (current ? { ...current, live: current.live.map((item) => (item.id === quiz.id ? quiz : item)) } : current));

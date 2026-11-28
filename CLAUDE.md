@@ -3,6 +3,14 @@
 دليل المشروع للمطوّرين ولأي وكيل برمجي (Claude Code). **الإصدار الحالي 3.0.0 (جاهزية الإنتاج — انظر «القسم −1» أدناه)؛ المرحلة 6 من 6 ✅ (1.0.0) — الخريطة المعرفية التفاعلية، لوحة الجودة والتنبؤ، تكامل Google Classroom.** ثم تحديث لاحق: دخول عبر Google ومجموعات بأكواد انضمام وحذف جولة العرض.
 
 
+## −2) تحسين الأداء — المساعد الدراسي المتدفق (يسبق باقي الوثيقة عند التعارض)
+
+- **المسار** `POST /api/ai/study` (`requireRole` طالب + مدرس/رئيس قسم؛ ضمان الجودة 403): جسم `aiStudyBody` **strict** (`lectureId`, `page` محلي ≥1, `kind` ∈ explain|summarize|questions|ask, `question` ≤400 وإلزامي لـ ask). الاستجابة SSE: `meta` (source ai|cache|local، model، pages، chars، truncated، warnings) ثم `delta{text}` ثم `done{chars,ms,cached,finishReason}` أو `error`. ترويسات: `text/event-stream; charset=utf-8`, `cache-control: no-store, no-transform`, `x-accel-buffering: no`. حد المعدل 30/دقيقة و300/ساعة لكل مستخدم. 423 للطالب أثناء كويز مباشر، 404 لصفحة خارج `approvedPageRange`، 403 لمحاضرة بلا نطاق معتمد.
+- **الملفات الجديدة**: `lib/studyContext.ts` (STUDY_LIMITS، `sliceStudyContext`، `buildLocalPages`، تحييد وسوم `<data>/<question>`)، `lib/studyCache.ts` (LRU+TTL، المفتاح `lectureId|page|kind|fingerprint`)، `lib/studyEngine.ts` (`runStudy` مولّد غير متزامن: كاش ⇒ بث Gemini ⇒ رجوع محلي)، `lib/studyStream.ts` (عميل SSE + `parseSseBlock`)، `components/viewer/StudyAssistant.tsx`، `components/useVisiblePolling.ts`، `scripts/verify-study.ts`.
+- **المحرك** (`aiEngine.ts`): `ModelRequest.thinkingBudget/signal/plainText`؛ `streamModel` (Gemini بث حقيقي، غيره جزء واحد)؛ إعادة المحاولة بلا `thinkingConfig` عند 400 يذكر thinking **على النموذج نفسه** (الفحص `status !== 404` وليس `isModelNotFound` لأن نص `INVALID_ARGUMENT` يطابق نمطه)؛ الرجوع بين النماذج عند 404 قبل أول جزء فقط؛ لا إعادة استدعاء بعد بدء البث.
+- **قواعد يجب الحفاظ عليها**: لا يخرج للنموذج نص خارج نطاق الطالب؛ الكاش لا يخزّن «اسأل» ولا المحلي ولا المقطوع؛ بصمة السياق جزء من المفتاح؛ أي استطلاع دوري جديد يُبنى بـ `useVisiblePolling` لا `setInterval` مباشر؛ كاش الخادم داخل العملية فقط (لا تعِد بمشاركته بين نسخ serverless).
+- **الفحص**: `npm run verify:study` ضمن `verify:all`.
+
 ## −1) الإصدار 3.0.0 — جاهزية الإنتاج (يسبق باقي الوثيقة عند التعارض)
 
 - **إنتاج بلا بيانات عرض**: `NODE_ENV=production` يعطّل بذرة العرض و`/api/auth/demo` نهائياً؛ القاعدة تبدأ فارغة (كلية وقسم من `EDUMASTER_COLLEGE_NAME/DEPARTMENT_NAME`). حسابات العرض والبذرة تبقى للتطوير والاختبارات فقط (تعتمد عليها فحوص verify:*). كل الرسوم/الخريطة/الجودة تتحمل 0 سجل (`verify:empty`).

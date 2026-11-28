@@ -15,6 +15,7 @@ import { readResult, useSession } from "@/components/session/SessionProvider";
 import { Spinner } from "@/components/ui";
 import { useGroups } from "@/components/useGroups";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { OnlineLectureView } from "@/lib/onlineLecture";
 import { GROUP_PARAM } from "@/lib/navigation";
 
@@ -51,9 +52,8 @@ export default function OnlineLectureStudent() {
   useEffect(() => {
     setLoaded(false);
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
   }, [load]);
+  useVisiblePolling(() => void load(), POLL_MS);
   useRealtimeRefresh(() => void load(), ["notification"]);
 
   if (groups === null) {

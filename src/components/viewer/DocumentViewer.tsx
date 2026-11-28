@@ -9,7 +9,7 @@
  * يعمل بملء الشاشة مع اللوحة الجانبية، وتنقّل بلوحة المفاتيح (← التالي / → السابق في الواجهة العربية).
  */
 
-import { ArrowRight, ChevronLeft, ChevronRight, Download, FileText, Maximize2, Minimize2, MessageCircleQuestion, Minus, PanelLeftClose, Plus, Presentation, TriangleAlert } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Download, FileText, Maximize2, Minimize2, MessageCircleQuestion, Minus, PanelLeftClose, Plus, Presentation, Sparkles, TriangleAlert } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -18,6 +18,7 @@ import AnonAskBox from "@/components/student/AnonAskBox";
 import PollsStudent, { useStudentPolls } from "@/components/student/PollsStudent";
 import { Button, Spinner } from "@/components/ui";
 import AnonSidePanel from "@/components/viewer/AnonSidePanel";
+import StudyAssistant from "@/components/viewer/StudyAssistant";
 import type { LectureListItem } from "@/app/api/lectures/route";
 
 const PdfCanvas = dynamic(() => import("@/components/viewer/PdfCanvas"), {
@@ -92,6 +93,8 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
   const [side, setSide] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [newCount, setNewCount] = useState(0);
+  const [sideTab, setSideTab] = useState<"main" | "study">("main");
+  const [manualPage, setManualPage] = useState(1);
   const polls = useStudentPolls(role === "student");
 
   /* عند الفتح نُحضر العارض إلى أعلى الشاشة ليظهر كاملاً بما فيه اللوحة الجانبية. */
@@ -177,8 +180,15 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
 
   const slide = lecture.format === "pptx";
   const current = mode === "text" ? (pages?.[page - 1] ?? null) : null;
-  const hasSide = role === "teacher" ? Boolean(sectionId) : true;
+  const hasMain = role === "teacher" ? Boolean(sectionId) : true;
+  /* المساعد الدراسي متاح للطالب والمدرس؛ اللوحة الجانبية تظهر دائماً وفيها تبويبان عند وجود اللوحة الأصلية. */
+  const hasSide = true;
   const SideIcon = role === "teacher" ? MessageCircleQuestion : MessageCircleQuestion;
+  const activeTab: "main" | "study" = hasMain ? sideTab : "study";
+  /* رقم الصفحة المحلي الذي يُرسَل للمساعد: في النص المفهرس رقم الصفحة المخزَّن (قد يبدأ من >1 ضمن نطاق الطالب)، وفي عارض المتصفح الأصلي يُدخله المستخدم يدوياً. */
+  const nativeView = mode === "native";
+  const studyPage = nativeView ? manualPage : mode === "text" ? (pages?.[page - 1]?.page ?? page) : page;
+  const studyMax = nativeView ? lecture.pages : mode === "text" ? Math.max(...(pages?.map((entry) => entry.page) ?? [0]), 0) : total;
 
   return (
     <div ref={rootRef} className={`flex flex-col bg-ink-50 ${fullscreen ? "h-dvh p-3" : "h-[calc(100dvh-4.5rem)] min-h-[28rem] scroll-mt-16 rounded-2xl border border-ink-200"}`} data-testid="doc-viewer">
@@ -323,15 +333,34 @@ export default function DocumentViewer({ lecture, sectionId, role, onClose }: { 
         </div>
 
         {hasSide && side ? (
-          <aside className="flex max-h-[45dvh] min-h-0 w-full shrink-0 flex-col border-t border-ink-200 bg-white lg:max-h-none lg:w-80 lg:border-s lg:border-t-0" aria-label={role === "teacher" ? "أسئلة الطلبة" : "الأسئلة والاستطلاع"} data-testid="viewer-side">
-            {role === "teacher" && sectionId ? (
-              <AnonSidePanel sectionId={sectionId} onCount={setNewCount} />
-            ) : (
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-                {(polls.state?.open.length ?? 0) > 0 ? <PollsStudent polls={{ ...polls, state: polls.state ? { open: polls.state.open, recent: [] } : null }} /> : null}
-                <AnonAskBox compact />
+          <aside className="flex max-h-[45dvh] min-h-0 w-full shrink-0 flex-col border-t border-ink-200 bg-white lg:max-h-none lg:w-80 lg:border-s lg:border-t-0" aria-label={role === "teacher" ? "أسئلة الطلبة والمساعد الدراسي" : "الأسئلة والاستطلاع والمساعد الدراسي"} data-testid="viewer-side">
+            {hasMain ? (
+              <div className="grid grid-cols-2 border-b border-ink-200 text-xs font-bold" role="tablist" aria-label="أقسام اللوحة الجانبية">
+                <button type="button" role="tab" aria-selected={activeTab === "main"} onClick={() => setSideTab("main")} data-testid="side-tab-main" className={`flex items-center justify-center gap-1 px-2 py-2 ${activeTab === "main" ? "border-b-2 border-brand-600 bg-brand-50 text-brand-900" : "text-ink-700 hover:bg-ink-50"}`}>
+                  <MessageCircleQuestion className="h-3.5 w-3.5" aria-hidden /> {role === "teacher" ? "أسئلة الطلبة" : "الأسئلة"}
+                  {role === "teacher" && newCount > 0 ? <span className="ltr rounded-full bg-rose-600 px-1.5 text-[10px] text-white">{newCount}</span> : null}
+                </button>
+                <button type="button" role="tab" aria-selected={activeTab === "study"} onClick={() => setSideTab("study")} data-testid="side-tab-study" className={`flex items-center justify-center gap-1 px-2 py-2 ${activeTab === "study" ? "border-b-2 border-brand-600 bg-brand-50 text-brand-900" : "text-ink-700 hover:bg-ink-50"}`}>
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden /> المساعد
+                </button>
               </div>
-            )}
+            ) : null}
+            {/* اللوحتان تبقيان مركّبتين وتُخفى غير النشطة: عدّاد أسئلة الطلبة يستمر والمساعد لا يفقد إجابته عند التبديل. */}
+            <div className={`min-h-0 flex-1 ${activeTab === "study" ? "" : "hidden"}`} data-testid="side-study">
+              <StudyAssistant lectureId={lecture.id} page={studyPage} maxPage={studyMax} pageEditable={nativeView} onPageChange={setManualPage} />
+            </div>
+            {hasMain ? (
+              <div className={`min-h-0 flex-1 flex-col ${activeTab === "main" ? "flex" : "hidden"}`} data-testid="side-main">
+                {role === "teacher" && sectionId ? (
+                  <AnonSidePanel sectionId={sectionId} onCount={setNewCount} />
+                ) : (
+                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+                    {(polls.state?.open.length ?? 0) > 0 ? <PollsStudent polls={{ ...polls, state: polls.state ? { open: polls.state.open, recent: [] } : null }} /> : null}
+                    <AnonAskBox compact />
+                  </div>
+                )}
+              </div>
+            ) : null}
           </aside>
         ) : null}
       </div>

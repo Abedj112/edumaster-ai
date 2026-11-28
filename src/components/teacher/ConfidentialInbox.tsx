@@ -14,6 +14,7 @@ import { DeleteAllButton, DeleteItemButton } from "@/components/DeleteControls";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { Button, Spinner, useToast } from "@/components/ui";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { ConfidentialDeskView } from "@/lib/confidential";
 
 type Filter = "all" | "new" | "answered";
@@ -119,22 +120,25 @@ export default function ConfidentialInbox() {
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
   }, [load]);
+  useVisiblePolling(() => void load(), POLL_MS);
 
   useRealtimeRefresh(() => void load(), ["confidential_message"]);
 
   const patch = useCallback(
     async (id: string, body: { action: "read" } | { action: "reply"; text: string }): Promise<ConfidentialDeskView | null> => {
+      /* «قراءة» تظهر فوراً قبل رد الخادم، وتُسترجَع عند الفشل. */
+      const revert = (): void => setMessages((current) => (current ? current.map((item) => (item.id === id && item.status === "read" && body.action === "read" ? { ...item, status: "new" as const } : item)) : current));
+      if (body.action === "read") {
+        setMessages((current) => (current ? current.map((item) => (item.id === id && item.status === "new" ? { ...item, status: "read" as const } : item)) : current));
+      }
       try {
         const result = await readResult<{ message: ConfidentialDeskView }>(
           await apiFetch(`/api/messages/confidential/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
         );
         if (!result.ok || !result.data) {
           toast.error(result.error ?? "تعذّر تحديث الرسالة");
+          revert();
           return null;
         }
         const updated = result.data.message;
@@ -142,6 +146,7 @@ export default function ConfidentialInbox() {
         return updated;
       } catch {
         toast.error("تعذّر الاتصال بالخادم");
+        revert();
         return null;
       }
     },

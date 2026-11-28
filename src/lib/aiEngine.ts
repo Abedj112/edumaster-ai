@@ -53,6 +53,7 @@ import {
   forgetWorkingModel,
   isModelNotFound,
   isSchemaRejected,
+  isThinkingRejected,
   orderedCandidates,
   planGeminiModel,
   prettyModelName,
@@ -340,6 +341,13 @@ export interface ModelRequest {
   plainText?: boolean;
   /** يستلم استجابة المزوّد الخام (لقراءة finishReason مثلاً). */
   onPayload?: (payload: unknown) => void;
+  /**
+   * ميزانية التفكير (Gemini فقط): 0 يعطّل التفكير لخفض زمن أول حرف في الأسئلة الدراسية السريعة والتلخيص.
+   * إن رفض النموذج الضبط (400) يُعاد الطلب تلقائياً بلا thinkingConfig.
+   */
+  thinkingBudget?: number;
+  /** إلغاء الطلب (يُستعمل في البث عند إغلاق الطالب للصفحة). */
+  signal?: AbortSignal;
 }
 
 export interface ModelCallResult {
@@ -421,10 +429,8 @@ function userWithSchemaHint(request: ModelRequest): string {
   return `${request.user}\n\nالتزم بمخطط JSON التالي حرفياً:\n${JSON.stringify(request.schema)}`;
 }
 
-async function callGeminiModel(config: AiConfig, request: ModelRequest, model: string, withSchema: boolean): Promise<string> {
-  const url = `${config.baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const headers = { "content-type": "application/json", "x-goog-api-key": config.apiKey };
-  const body = {
+function geminiBody(request: ModelRequest, withSchema: boolean, withThinking: boolean): Record<string, unknown> {
+  return {
     systemInstruction: { parts: [{ text: request.system }] },
     contents: [
       {
@@ -440,8 +446,15 @@ async function callGeminiModel(config: AiConfig, request: ModelRequest, model: s
       maxOutputTokens: request.maxTokens ?? 4096,
       ...(request.plainText ? {} : { responseMimeType: "application/json" }),
       ...(withSchema && request.schema ? { responseSchema: toGeminiSchema(request.schema) } : {}),
+      ...(withThinking && request.thinkingBudget !== undefined ? { thinkingConfig: { thinkingBudget: request.thinkingBudget } } : {}),
     },
   };
+}
+
+async function callGeminiModel(config: AiConfig, request: ModelRequest, model: string, withSchema: boolean, withThinking: boolean): Promise<string> {
+  const url = `${config.baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const headers = { "content-type": "application/json", "x-goog-api-key": config.apiKey };
+  const body = geminiBody(request, withSchema, withThinking);
   const payload = await postJson(config, url, headers, body, request.timeoutMs ?? 60_000);
   request.onPayload?.(payload);
   const text = extractText("gemini", payload);
@@ -460,15 +473,20 @@ async function callGemini(config: AiConfig, request: ModelRequest): Promise<Mode
 
   for (const candidate of candidates) {
     let useSchema = Boolean(request.schema);
+    let useThinking = request.thinkingBudget !== undefined;
     let notFound = false;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        const text = await callGeminiModel(config, request, candidate, useSchema);
+        const text = await callGeminiModel(config, request, candidate, useSchema, useThinking);
         rememberWorkingModel(config.baseUrl, plan, candidate);
         return { text, model: candidate, fellBackFrom: candidate === preferred ? null : preferred, structured: useSchema };
       } catch (error) {
         if (!(error instanceof AiError)) throw error;
         lastError = error;
+        if (useThinking && error.status !== 404 && isThinkingRejected(error.status, error.message)) {
+          useThinking = false;
+          continue;
+        }
         if (useSchema && isSchemaRejected(error.status, error.message) && !isModelNotFound(error.status, error.message)) {
           useSchema = false;
           continue;
@@ -516,7 +534,7 @@ export async function callModelDetailed(config: AiConfig, request: ModelRequest)
     {
       model,
       ...(supportsTemperature("openai", model) ? { temperature } : {}),
-      response_format: { type: "json_object" },
+      ...(request.plainText ? {} : { response_format: { type: "json_object" } }),
       messages: [
         { role: "system", content: request.system },
         { role: "user", content: user },
@@ -542,6 +560,164 @@ export async function callRole(
   overrides: Partial<Pick<ModelRequest, "maxTokens" | "temperature" | "timeoutMs">> = {},
 ): Promise<ModelCallResult> {
   return callModelDetailed(config, roleRequest(role, user, schema, overrides));
+}
+
+/* ═══════════ البث التدريجي (Streaming) ═══════════ */
+
+export type StreamEvent =
+  | { type: "start"; model: string; fellBackFrom: string | null }
+  | { type: "delta"; text: string }
+  | { type: "end"; finishReason: string | null };
+
+interface GeminiStreamPart {
+  text: string;
+  finishReason: string | null;
+}
+
+function parseGeminiStreamBlock(block: string): GeminiStreamPart | null {
+  const data = block
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart())
+    .join("\n");
+  if (!data || data === "[DONE]") return null;
+  let payload: GeminiResponse & { error?: { code?: number; message?: string } };
+  try {
+    payload = JSON.parse(data) as GeminiResponse & { error?: { code?: number; message?: string } };
+  } catch {
+    return null;
+  }
+  if (payload.error) throw new AiError(`رفض Gemini الطلب أثناء البث: ${payload.error.message ?? "خطأ غير معروف"}`, payload.error.code ?? null);
+  const candidate = payload.candidates?.[0];
+  const text = (candidate?.content?.parts ?? [])
+    .filter((part) => part.thought !== true)
+    .map((part) => part.text ?? "")
+    .join("");
+  return { text, finishReason: candidate?.finishReason ?? null };
+}
+
+/** بث Gemini عبر streamGenerateContent?alt=sse: يُنتج الأجزاء النصية فور وصولها. مهلة الخمول تُجدَّد مع كل جزء. */
+async function* streamGeminiModel(config: AiConfig, request: ModelRequest, model: string, withThinking: boolean): AsyncGenerator<GeminiStreamPart> {
+  const url = `${config.baseUrl}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+  const headers = { "content-type": "application/json", "x-goog-api-key": config.apiKey };
+  const idleMs = request.timeoutMs ?? 45_000;
+  const controller = new AbortController();
+  let timedOut = false;
+  const arm = (): ReturnType<typeof setTimeout> =>
+    setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, idleMs);
+  let timer = arm();
+  const onAbort = (): void => controller.abort();
+  request.signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(geminiBody(request, false, withThinking)),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const raw = await response.text();
+      throw new AiError(`رفض ${AI_PROVIDER_LABELS.gemini} الطلب (${response.status}): ${sanitizeProviderError(raw, config.apiKey)}`, response.status);
+    }
+    if (!response.body) throw new AiError("استجابة المزوّد بلا جسم قابل للبث");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      clearTimeout(timer);
+      timer = arm();
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let at = buffer.indexOf("\n\n");
+      while (at >= 0) {
+        const part = parseGeminiStreamBlock(buffer.slice(0, at));
+        buffer = buffer.slice(at + 2);
+        if (part) yield part;
+        at = buffer.indexOf("\n\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const tail = parseGeminiStreamBlock(buffer);
+      if (tail) yield tail;
+    }
+  } catch (error) {
+    if (error instanceof AiError) throw error;
+    if (error instanceof Error && error.name === "AbortError") {
+      if (timedOut) throw new AiError(`انتهت مهلة الاتصال بـ${AI_PROVIDER_LABELS.gemini}`);
+      throw error;
+    }
+    throw new AiError(`تعذّر الاتصال بـ${AI_PROVIDER_LABELS.gemini}: ${sanitizeProviderError(error instanceof Error ? error.message : String(error), config.apiKey)}`);
+  } finally {
+    clearTimeout(timer);
+    request.signal?.removeEventListener("abort", onAbort);
+    controller.abort();
+  }
+}
+
+/**
+ * يبثّ إجابة النموذج تدريجياً.
+ * - Gemini: بث حقيقي مع محلّل الأسماء والرجوع عند 404 وإعادة المحاولة بلا thinkingConfig إن رُفض (قبل أول جزء فقط).
+ * - غير Gemini: استدعاء واحد (نص حر) يُبَثّ كجزء واحد، ليبقى العقد نفسه.
+ * بعد وصول أول جزء لا يُعاد الاستدعاء أبداً (تفادياً لتكرار نص على الطالب)، ويُرمى الخطأ كما هو.
+ */
+export async function* streamModel(config: AiConfig, request: ModelRequest): AsyncGenerator<StreamEvent> {
+  if (config.provider !== "gemini") {
+    const result = await callModelDetailed(config, { ...request, plainText: true });
+    yield { type: "start", model: result.model, fellBackFrom: result.fellBackFrom };
+    yield { type: "delta", text: result.text };
+    yield { type: "end", finishReason: null };
+    return;
+  }
+
+  const tier: AiTier = request.tier ?? "deep";
+  const requested = tier === "fast" ? config.fastModel : config.model;
+  const plan = planGeminiModel(requested, tier);
+  const candidates = orderedCandidates(config.baseUrl, plan);
+  const preferred = plan.candidates[0] ?? requested;
+  let lastError: AiError | null = null;
+
+  for (const candidate of candidates) {
+    let useThinking = request.thinkingBudget !== undefined;
+    let notFound = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let started = false;
+      let finishReason: string | null = null;
+      try {
+        for await (const part of streamGeminiModel(config, { ...request, plainText: true }, candidate, useThinking)) {
+          if (!started) {
+            started = true;
+            rememberWorkingModel(config.baseUrl, plan, candidate);
+            yield { type: "start", model: candidate, fellBackFrom: candidate === preferred ? null : preferred };
+          }
+          if (part.finishReason) finishReason = part.finishReason;
+          if (part.text) yield { type: "delta", text: part.text };
+        }
+        if (!started) throw new AiError("استجابة المزوّد فارغة");
+        yield { type: "end", finishReason };
+        return;
+      } catch (error) {
+        if (started || !(error instanceof AiError)) throw error;
+        lastError = error;
+        if (useThinking && error.status !== 404 && isThinkingRejected(error.status, error.message)) {
+          useThinking = false;
+          continue;
+        }
+        notFound = isModelNotFound(error.status, error.message);
+        break;
+      }
+    }
+    if (!notFound) throw lastError ?? new AiError("فشل بث Gemini");
+    forgetWorkingModel(config.baseUrl, plan);
+  }
+  throw new AiError(
+    `لم يُعثر على نموذج صالح لدى Gemini (جُرّب: ${candidates.join("، ")}). آخر خطأ: ${lastError?.message ?? "غير معروف"}`,
+    lastError?.status ?? 404,
+  );
 }
 
 function extractText(provider: AiProvider, payload: unknown): string {

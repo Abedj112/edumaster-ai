@@ -19,6 +19,13 @@ export const loginBody = z
 export const demoLoginBody = z.object({ accountId: idString });
 
 export const aiEvaluateBody = z.object({ conceptId: optionalId, questionId: optionalId, answer: text(20_000).min(1), kind: z.enum(QUESTION_KINDS).optional() });
+export const AI_STUDY_KINDS = ["explain", "summarize", "questions", "ask"] as const;
+export const aiStudyBody = z.object({
+  lectureId: idString,
+  page: z.number().int().min(1).max(5000),
+  kind: z.enum(AI_STUDY_KINDS),
+  question: optionalText(400),
+}).strict();
 export const aiGenerateBody = z.object({ conceptId: idString, kinds: z.array(z.enum(QUESTION_KINDS)).min(1).max(8).optional(), perKind: z.number().int().min(1).max(3).optional() });
 
 export const anonStatusBody = z.object({ status: text(20) });

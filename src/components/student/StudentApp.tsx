@@ -19,6 +19,7 @@ import { GAP_TYPE_INFO, REMEDIAL_STATUS_LABELS } from "@/lib/labels";
 import ConfidentialAsk from "@/components/student/ConfidentialAsk";
 import { GROUP_PARAM, STUDENT_TABS, type StudentTab } from "@/lib/navigation";
 import type { ConceptCard, CourseCard, LectureCard, StudentOverview } from "@/types/student";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 
 const OVERVIEW_POLL_MS = 20_000;
 
@@ -148,13 +149,7 @@ function StudentWorkspace({
   }, [loadOverview]);
 
   /* استطلاع دوري هادئ ليظهر البث المباشر وتحديثات الإتقان */
-  useEffect(() => {
-    if (!studentId) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void loadOverview(true);
-    }, OVERVIEW_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [studentId, loadOverview]);
+  useVisiblePolling(() => void loadOverview(true), OVERVIEW_POLL_MS, Boolean(studentId));
 
   const goTo = useCallback(
     (next: StudentTab) => {

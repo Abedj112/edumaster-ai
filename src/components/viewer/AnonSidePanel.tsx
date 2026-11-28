@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DeleteAllButton, DeleteItemButton } from "@/components/DeleteControls";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { AnonQuestionView } from "@/lib/anonQuestions";
 
 const POLL_MS = 4000;
@@ -52,13 +53,10 @@ export default function AnonSidePanel({ sectionId, onCount }: { sectionId: strin
 
   useRealtimeRefresh(() => void load(), ["anon_question"]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNow(Date.now());
-      if (document.visibilityState === "visible") void load();
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  useVisiblePolling(() => {
+    setNow(Date.now());
+    void load();
+  }, POLL_MS);
 
   const mark = async (id: string, status: "answered" | "dismissed") => {
     setQuestions((current) => (current ? current.map((item) => (item.id === id ? { ...item, status } : item)) : current));

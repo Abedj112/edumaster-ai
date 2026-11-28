@@ -13,6 +13,7 @@ import PollBars from "@/components/PollBars";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { Spinner, useToast } from "@/components/ui";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { StudentPollView } from "@/lib/polls";
 
 export interface PollsState {
@@ -48,16 +49,7 @@ export function useStudentPolls(fast: boolean): { state: PollsState | null; erro
 
   useRealtimeRefresh(() => void reload(), ["notification", "poll_update"]);
 
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const timer = window.setInterval(
-      () => {
-        if (document.visibilityState === "visible") void reload();
-      },
-      fast ? 4000 : 15_000,
-    );
-    return () => window.clearInterval(timer);
-  }, [enabled, fast, reload]);
+  useVisiblePolling(() => void reload(), fast ? 4000 : 15_000, enabled);
 
   const replace = useCallback((poll: StudentPollView) => {
     setState((current) => (current ? { ...current, open: current.open.map((item) => (item.id === poll.id ? poll : item)) } : current));
@@ -75,12 +67,18 @@ function PollCard({ poll, onVoted }: { poll: StudentPollView; onVoted: (poll: St
   const vote = async (optionId: string) => {
     if (!isOpen || busy || poll.myOptionId === optionId) return;
     setBusy(optionId);
+    /* يظهر اختيارك فوراً؛ النتائج الرسمية تصل مع رد الخادم، ويُسترجَع الاختيار القديم إن فشل الحفظ. */
+    onVoted({ ...poll, myOptionId: optionId });
     try {
       const result = await readResult<{ poll: StudentPollView }>(await apiFetch(`/api/polls/${encodeURIComponent(poll.id)}/vote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ optionId }) }));
-      if (!result.ok || !result.data) return toast.error(result.error ?? "تعذّر حفظ صوتك");
+      if (!result.ok || !result.data) {
+        onVoted(poll);
+        return toast.error(result.error ?? "تعذّر حفظ صوتك");
+      }
       onVoted(result.data.poll);
       toast.success(poll.myOptionId ? "تم تغيير صوتك" : "تم تسجيل صوتك");
     } catch {
+      onVoted(poll);
       toast.error("تعذّر الاتصال بالخادم");
     } finally {
       setBusy(null);

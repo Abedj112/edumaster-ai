@@ -159,6 +159,11 @@ export function isModelNotFound(status: number | null, message: string): boolean
   return false;
 }
 
+/** هل يعني الخطأ أن النموذج لا يقبل ضبط ميزانية التفكير (مثل نماذج لا تعمل إلا في وضع التفكير)؟ */
+export function isThinkingRejected(status: number | null, message: string): boolean {
+  return status === 400 && /(thinking|thought)/i.test(message);
+}
+
 /** هل يعني الخطأ أن المزوّد لا يقبل responseSchema لهذا النموذج؟ */
 export function isSchemaRejected(status: number | null, message: string): boolean {
   return status === 400 && /(response_?schema|response_?json_?schema|schema|unknown name|invalid json payload)/i.test(message);

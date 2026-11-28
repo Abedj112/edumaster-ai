@@ -12,6 +12,7 @@ import { EmptyState, SectionTitle, TONE_STYLES } from "@/components/cards";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import { Button, INPUT_CLASS, Spinner, useToast } from "@/components/ui";
 import { useRealtimeRefresh } from "@/components/useRealtimeRefresh";
+import { useVisiblePolling } from "@/components/useVisiblePolling";
 import type { GroupView } from "@/lib/groupViews";
 import { KIND_LABELS, KIND_TONES } from "@/lib/notificationKinds";
 import { MESSAGE_BODY_MAX, REPLY_MAX } from "@/lib/messageLimits";
@@ -87,11 +88,8 @@ export default function StudentMessages() {
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
   }, [load]);
+  useVisiblePolling(() => void load(), POLL_MS);
 
   useRealtimeRefresh(() => void load(), ["notification"]);
 
