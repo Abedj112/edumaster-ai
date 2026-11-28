@@ -163,6 +163,11 @@ export class PgStore {
     return this.ready;
   }
 
+  /** استعلام خفيف جداً (SELECT 1) يوقظ حساب Neon ويُنشئ اتصالاً في المجمّع قبل أول طلب فعلي. */
+  async ping(): Promise<void> {
+    await this.client.transaction((tx) => tx.query("SELECT 1"), { readOnly: true });
+  }
+
   /** هل القاعدة مُهيَّأة (فيها صف meta)؟ */
   async isEmpty(): Promise<boolean> {
     await this.ensureSchema();

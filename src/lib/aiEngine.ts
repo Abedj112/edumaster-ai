@@ -55,12 +55,14 @@ import {
   isSchemaRejected,
   isThinkingRejected,
   orderedCandidates,
+  planChatModel,
   planGeminiModel,
   prettyModelName,
   rememberWorkingModel,
   type AiTier,
 } from "@/lib/aiModels";
 import { AI_ROLES, SYSTEM_RULES, roleRequest, type AiRole } from "@/lib/aiRoles";
+import { GroqError, groqEnabled, groqModel, streamGroq } from "@/lib/groq";
 import {
   EVALUATION_SCHEMA,
   EXTRACTION_SCHEMA,
@@ -348,6 +350,8 @@ export interface ModelRequest {
   thinkingBudget?: number;
   /** إلغاء الطلب (يُستعمل في البث عند إغلاق الطالب للصفحة). */
   signal?: AbortSignal;
+  /** محادثة تفاعلية سريعة: خطة نموذج المحادثة (gemini-2.5-flash-lite أولاً مباشرة) بدل سلسلة المستوى العامة. */
+  chat?: boolean;
 }
 
 export interface ModelCallResult {
@@ -565,7 +569,7 @@ export async function callRole(
 /* ═══════════ البث التدريجي (Streaming) ═══════════ */
 
 export type StreamEvent =
-  | { type: "start"; model: string; fellBackFrom: string | null }
+  | { type: "start"; model: string; fellBackFrom: string | null; provider?: string }
   | { type: "delta"; text: string }
   | { type: "end"; finishReason: string | null };
 
@@ -676,7 +680,7 @@ export async function* streamModel(config: AiConfig, request: ModelRequest): Asy
 
   const tier: AiTier = request.tier ?? "deep";
   const requested = tier === "fast" ? config.fastModel : config.model;
-  const plan = planGeminiModel(requested, tier);
+  const plan = request.chat ? planChatModel(requested) : planGeminiModel(requested, tier);
   const candidates = orderedCandidates(config.baseUrl, plan);
   const preferred = plan.candidates[0] ?? requested;
   let lastError: AiError | null = null;
@@ -718,6 +722,54 @@ export async function* streamModel(config: AiConfig, request: ModelRequest): Asy
     `لم يُعثر على نموذج صالح لدى Gemini (جُرّب: ${candidates.join("، ")}). آخر خطأ: ${lastError?.message ?? "غير معروف"}`,
     lastError?.status ?? 404,
   );
+}
+
+/**
+ * بث المحادثات التفاعلية السريعة (جلسة المفاهيم والمساعد الدراسي):
+ *  1) Groq (GROQ_API_KEY في الخادم، ولم يُرسل الطالب مفتاحه الخاص، وقاطع الدائرة مغلق) ⇒ أول جزء في أقل من نصف ثانية عادةً.
+ *  2) عند غياب المفتاح أو أي خطأ قبل أول جزء ⇒ رجوع فوري لـ Gemini بخطة المحادثة (gemini-2.5-flash-lite أولاً + thinkingBudget=0).
+ *  3) بلا أي مزوّد ⇒ يُرمى AiError ليتولى المستدعي المحرك المحلي.
+ * بعد وصول أول جزء لا يُعاد الاستدعاء أبداً. المستدعي يستلم حدث start أولاً بالنموذج والمزوّد الفعليين.
+ */
+export async function* streamFastChat(
+  config: AiConfig | null,
+  request: ModelRequest,
+  options: { allowGroq?: boolean } = {},
+): AsyncGenerator<StreamEvent> {
+  const chatRequest: ModelRequest = { ...request, chat: true, tier: "fast", plainText: true };
+  if (options.allowGroq !== false && groqEnabled()) {
+    let started = false;
+    try {
+      const model = groqModel();
+      for await (const part of streamGroq({
+        system: chatRequest.system,
+        user: chatRequest.user,
+        maxTokens: chatRequest.maxTokens ?? 600,
+        temperature: chatRequest.temperature ?? 0.3,
+        ...(chatRequest.signal ? { signal: chatRequest.signal } : {}),
+      })) {
+        if (part.type === "delta") {
+          if (!started) {
+            started = true;
+            yield { type: "start", model, fellBackFrom: null, provider: "groq" };
+          }
+          yield { type: "delta", text: part.text };
+        } else {
+          yield { type: "end", finishReason: part.finishReason === "length" ? "MAX_TOKENS" : "STOP" };
+        }
+      }
+      return;
+    } catch (error) {
+      if (started || chatRequest.signal?.aborted) throw error;
+      if (!(error instanceof GroqError) && !(error instanceof Error)) throw error;
+      /* قبل أول جزء: نرجع إلى Gemini فوراً (القاطع فُتح داخل streamGroq). */
+    }
+  }
+  if (!config) throw new AiError("لا يوجد مزوّد ذكاء متاح للمحادثة السريعة");
+  for await (const event of streamModel(config, chatRequest)) {
+    if (event.type === "start") yield { ...event, provider: config.provider };
+    else yield event;
+  }
 }
 
 function extractText(provider: AiProvider, payload: unknown): string {

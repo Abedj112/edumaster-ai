@@ -33,7 +33,17 @@ export const STUDY_LIMITS = {
   questionChars: 400,
   /** أدنى درجة تشابه لقبول مقطع كذي صلة. */
   minRelevance: 0.08,
+  /** عدد آخر رسائل المحادثة التي تُرسَل لـ«اسأل» لفهم الأسئلة المتتابعة. */
+  historyMessages: 6,
+  /** أقصى طول لنص الرسالة الواحدة من السجل. */
+  historyChars: 400,
 } as const;
+
+/** رسالة من سجل المحادثة (سؤال الطالب أو جواب المساعد) كما يرسلها المتصفح. */
+export interface ChatHistoryTurn {
+  role: "user" | "assistant";
+  text: string;
+}
 
 export interface StudyPage {
   /** رقم الصفحة المحلي للمحاضرة (يبدأ من 1). */
@@ -67,7 +77,7 @@ export interface StudyContext {
 
 /** يمنع المحتوى من إغلاق وسم <data> أو فتح وسم جديد داخل النص (حقن تعليمات). */
 export function neutralizeTags(text: string): string {
-  return text.replace(/<\/?\s*(data|question)\s*>/gi, " ");
+  return text.replace(/<\/?\s*(data|question|history)\s*>/gi, " ");
 }
 
 /** قصّ عند حدّ فقرة/جملة/كلمة بدل منتصف الكلمة، مع الحفاظ على فواصل الأسطر. */

@@ -20,6 +20,7 @@ import ConfidentialAsk from "@/components/student/ConfidentialAsk";
 import { GROUP_PARAM, STUDENT_TABS, type StudentTab } from "@/lib/navigation";
 import type { ConceptCard, CourseCard, LectureCard, StudentOverview } from "@/types/student";
 import { useVisiblePolling } from "@/components/useVisiblePolling";
+import { warmServer } from "@/lib/warm";
 
 const OVERVIEW_POLL_MS = 20_000;
 
@@ -149,6 +150,11 @@ function StudentWorkspace({
     setLectureId("");
     void loadOverview(false);
   }, [loadOverview]);
+
+  /* تسخين صامت لدالة Vercel وNeon بمجرد فتح «دراستي»، قبل أن يختار الطالب مفهوماً أو يضغط «إرسال». */
+  useEffect(() => {
+    if (tab === "home" || tab === "library") warmServer();
+  }, [tab]);
 
   /* استطلاع دوري هادئ ليظهر البث المباشر وتحديثات الإتقان */
   useVisiblePolling(() => void loadOverview(true), OVERVIEW_POLL_MS, Boolean(studentId));

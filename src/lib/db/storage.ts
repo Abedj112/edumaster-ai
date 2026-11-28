@@ -402,6 +402,19 @@ async function loadOrSeed(): Promise<EduMasterDatabase> {
 
 /* ════════════════════ الواجهة العامة ════════════════════ */
 
+/**
+ * تسخين خفيف: في وضع PostgreSQL ينفّذ SELECT 1 (يوقظ Neon ويجهّز اتصالاً في المجمّع)، وخارجه لا يفعل شيئاً.
+ * لا يقرأ بيانات ولا يعيدها؛ تحميل لقطة القاعدة الكاملة يُترك للمستدعي (بعد الرد).
+ */
+export async function pingDatabase(): Promise<{ mode: StorageMode; ms: number }> {
+  const started = Date.now();
+  if (state.mode === "postgres") {
+    const store = await getPgStore();
+    await store.ping();
+  }
+  return { mode: state.mode, ms: Date.now() - started };
+}
+
 /** قراءة نسخة القاعدة (تُنشأ تلقائياً من بيانات الانطلاق عند أول تشغيل). */
 export function getDatabase(): Promise<EduMasterDatabase> {
   return exclusive(loadOrSeed);

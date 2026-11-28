@@ -10,6 +10,8 @@
  * - قفل النطاق: النص المُرسَل للنموذج مأخوذ من الصفحات المسموح بها فقط (صفحة الطالب الحالية ±1 + مقاطع ذات صلة منها).
  * - سياق صغير بحدود أحرف صريحة (studyContext) + كاش لـ شرح/تلخيص/أسئلة (studyCache) + thinkingBudget=0 (دور tutor).
  * - لا يعمل أثناء كويز مباشر مفتوح لقسم الطالب (نزاهة الاختبار): 423.
+ * - مسار فائق السرعة: إن ضُبط GROQ_API_KEY في الخادم يبدأ الرد من Groq (ولا يُستعمل إن أرسل الطالب مفتاحه الخاص)، وأي خطأ قبل أول جزء
+ *   يرجع فوراً إلى Gemini (gemini-2.5-flash-lite أولاً مباشرة بلا تفكير)؛ و«اسأل» تستلم آخر 6 رسائل من المحادثة.
  * - ترويسات المفتاح الاختيارية: x-ai-provider / x-ai-key / x-ai-model / x-ai-fast-model. المفتاح لا يُخزَّن ولا يُسجَّل.
  * - إلغاء الطلب من المتصفح يلغي استدعاء المزوّد (signal).
  */
@@ -22,7 +24,7 @@ import { clientKey, fail, isRecord, readJsonBody } from "@/lib/http";
 import { lectureRights } from "@/lib/lectureAccess";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { aiStudyBody } from "@/lib/schemas";
-import { STUDY_LIMITS, buildLocalPages, sliceStudyContext, type StudyKind } from "@/lib/studyContext";
+import { STUDY_LIMITS, buildLocalPages, sliceStudyContext, type ChatHistoryTurn, type StudyKind } from "@/lib/studyContext";
 import { runStudy } from "@/lib/studyEngine";
 import { parseBody } from "@/lib/validation";
 
@@ -52,6 +54,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   const gate = parseBody(body.value, aiStudyBody);
   if (!gate.ok) return gate.response;
   const { lectureId, page, kind } = gate.data as { lectureId: string; page: number; kind: StudyKind; question?: string };
+  const history = kind === "ask" ? ((gate.data as { history?: ChatHistoryTurn[] }).history ?? []).slice(-STUDY_LIMITS.historyMessages) : [];
   const question = (gate.data as { question?: string }).question?.replace(/\s+/g, " ").trim();
   if (kind === "ask" && (!question || question.length < 2)) return fail(400, "اكتب سؤالك أولاً (حرفان على الأقل)");
 
@@ -78,7 +81,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        for await (const event of runStudy({ config: resolved.config, kind, page, ...(question ? { question } : {}), ctx, lectureId: lecture.id, signal: abort.signal, warning: resolved.warning })) {
+        for await (const event of runStudy({ config: resolved.config, kind, page, ...(question ? { question } : {}), ...(history.length > 0 ? { history } : {}), ctx, lectureId: lecture.id, signal: abort.signal, warning: resolved.warning, allowGroq: resolved.source !== "request" })) {
           if (event.type === "delta") controller.enqueue(frame("delta", { text: event.text }));
           else if (event.type === "meta") {
             const { type: _type, ...meta } = event;

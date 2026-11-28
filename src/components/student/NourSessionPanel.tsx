@@ -6,6 +6,8 @@
  * - شريط علوي واحد (h-12): «رجوع للمفاهيم» + اسم المفهوم + شارة التقدّم (نضغطها لإظهار تفاصيل التقدّم على الشاشات الصغيرة).
  * - حالة المحادثة محفوظة على الخادم (الرجوع ثم الدخول يستأنف الجلسة نفسها) ومسودة الكتابة تُحفظ في الذاكرة لكل مفهوم.
  * - قائمة الرسائل تتمرر تلقائياً لأسفل مع كل رسالة جديدة ما لم يكن الطالب يقرأ رسالة أقدم؛ شريط الكتابة مثبّت أسفل الشاشة.
+ * - رد مرشد يُبَثّ فوراً (SSE) كلمةً كلمة بعد ثوانٍ قليلة من الإرسال؛ شرح الطالب يظهر لحظة الإرسال، والتقييم والإتقان يصلان في حدث done،
+ *   والحفظ في القاعدة يجري في الخلفية على الخادم. التسخين الصامت (/api/health/warm) عند فتح المفهوم والتركيز على صندوق الكتابة.
  * - من 1024px تظهر لوحة التقدّم (الإتقان، المراحل، النقاط، التأريض، تحليل آخر شرح) بجانب المحادثة، وتحتها المحادثة بعرض مريح (max-w-3xl).
  */
 
@@ -22,7 +24,10 @@ import DiagnosisCard from "@/components/student/DiagnosisCard";
 import { EngineBadge, MasteryBar, PageChips, Panel, StatusChip, postJson } from "@/components/student/parts";
 import { Button, Spinner, useToast } from "@/components/ui";
 import { BLOOM_LABELS, QUESTION_KIND_LABELS } from "@/lib/labels";
+import { NourStreamError, streamNourTurn } from "@/lib/nourStreamClient";
+import { warmServer } from "@/lib/warm";
 import { MAX_STUDENT_CHARS } from "@/lib/limits";
+import type { NourDonePayload } from "@/lib/nourStream";
 import type { AnswerEvaluation } from "@/types/edumaster";
 import type { ConceptCard, LectureCard, SessionView } from "@/types/student";
 
@@ -58,7 +63,12 @@ export default function NourSessionPanel({ studentId, concept, lecture, onChange
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progressOpen, setProgressOpen] = useState(false);
+  /** دور قيد البث: شرح الطالب (يظهر فوراً) + نص مرشد المتراكم (يظهر كلمةً كلمة) + وضع الخادم (stream/wait). */
+  const [pending, setPending] = useState<{ student: string; nour: string; mode: "stream" | "wait" | null } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const deltaRef = useRef("");
+  const frameRef = useRef<number | null>(null);
   /* نبقي آخر apiFetch في مرجع كي لا تُعاد تهيئة الجلسة (فتختفي المحادثة) عند تغيّر إعدادات الذكاء فقط. */
   const apiRef = useRef(apiFetch);
   apiRef.current = apiFetch;
@@ -98,7 +108,17 @@ export default function NourSessionPanel({ studentId, concept, lecture, onChange
     void load();
   }, [load, draftKey]);
 
+  /* اختيار المفهوم = تسخين صامت لـ Vercel وNeon قبل أن يضغط الطالب «إرسال»؛ وإغلاق الشاشة يوقف قراءة البث فقط (الدور يُحفَظ في الخادم). */
+  useEffect(() => {
+    warmServer();
+    return () => {
+      abortRef.current?.abort();
+      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
+    };
+  }, []);
+
   const messageCount = view?.session.messages.length ?? 0;
+  const pendingLength = pending ? pending.nour.length + 1 : 0;
   useEffect(() => {
     const list = listRef.current;
     if (!list || !stickRef.current) return;
@@ -107,7 +127,7 @@ export default function NourSessionPanel({ studentId, concept, lecture, onChange
       list.scrollTop = list.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [messageCount, busy, loading, evaluation]);
+  }, [messageCount, busy, loading, evaluation, pendingLength]);
 
   async function call<T extends { view: SessionView }>(action: "start" | "answer" | "hint" | "end", body: Record<string, unknown>): Promise<T | null> {
     setBusy(action);
@@ -136,18 +156,101 @@ export default function NourSessionPanel({ studentId, concept, lecture, onChange
     await call("start", { conceptId: concept.id });
   }
 
+  /** يجمّع أجزاء البث ويرسمها مرة لكل إطار (requestAnimationFrame) فلا يُعاد الرسم لكل حرف. */
+  function queueDelta(chunk: string): void {
+    deltaRef.current += chunk;
+    if (frameRef.current !== null) return;
+    frameRef.current = window.requestAnimationFrame(() => {
+      frameRef.current = null;
+      const piece = deltaRef.current;
+      deltaRef.current = "";
+      if (piece) setPending((current) => (current ? { ...current, nour: current.nour + piece } : current));
+    });
+  }
+
+  function dropDeltaQueue(): void {
+    if (frameRef.current !== null) {
+      window.cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    }
+    deltaRef.current = "";
+  }
+
+  /** بعد فشل البث: يعيد قراءة الجلسة (الخادم ينتظر أي حفظ معلّق) ويعيد عدد الرسائل المحفوظة. */
+  async function resync(): Promise<number | null> {
+    try {
+      const response = await apiRef.current(`/api/student/session?studentId=${encodeURIComponent(studentId)}&conceptId=${encodeURIComponent(concept.id)}`);
+      const result = await readResult<{ view: SessionView | null }>(response);
+      if (!result.ok || !result.data?.view) return null;
+      setView(result.data.view);
+      return result.data.view.session.messages.length;
+    } catch {
+      return null;
+    }
+  }
+
   async function send(): Promise<void> {
     if (!view || busy !== null || text.trim().length === 0) return;
     const message = text;
-    const result = await call<{ view: SessionView; evaluation: AnswerEvaluation; stageDone: boolean; ended: boolean }>("answer", {
-      sessionId: view.session.id,
-      text: message,
-    });
-    if (result) {
-      updateText("");
-      setEvaluation(result.evaluation);
-      if (result.ended) toast.info("انتهت الجلسة وظهرت نتيجتك");
+    const sessionId = view.session.id;
+    const before = view.session.messages.length;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    stickRef.current = true;
+    setBusy("answer");
+    setError(null);
+    setPending({ student: message.trim(), nour: "", mode: null });
+    updateText("");
+    let done: NourDonePayload | null = null;
+    let failure: string | null = null;
+    let planId: string | undefined;
+    try {
+      await streamNourTurn(
+        apiRef.current,
+        { studentId, sessionId, text: message },
+        {
+          onMeta: (meta) => setPending((current) => (current ? { ...current, mode: meta.mode } : current)),
+          onDelta: queueDelta,
+          onDone: (payload) => {
+            done = payload;
+          },
+          onError: (reason) => {
+            failure = reason;
+          },
+        },
+        controller.signal,
+      );
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      failure = reason instanceof Error ? reason.message : "تعذّر إرسال شرحك";
+      if (reason instanceof NourStreamError) planId = (reason.details as { planId?: string } | undefined)?.planId;
+    } finally {
+      dropDeltaQueue();
+      if (abortRef.current === controller) abortRef.current = null;
     }
+
+    const finished = done as NourDonePayload | null;
+    if (finished) {
+      setView(finished.view);
+      setEvaluation(finished.evaluation);
+      setPending(null);
+      setBusy(null);
+      onChanged();
+      if (finished.ended) toast.info("انتهت الجلسة وظهرت نتيجتك");
+      return;
+    }
+
+    /* فشل البث: قد يكون الدور حُفظ فعلاً (انقطاع بعد القبول) فنعيد قراءة الجلسة قبل أن نعيد المسودة. */
+    const saved = await resync();
+    setPending(null);
+    setBusy(null);
+    if (saved === null || saved <= before) setText((current) => (current.length === 0 ? message : current));
+    if (saved === null || saved <= before) DRAFTS.set(draftKey, message);
+    else onChanged();
+    const reason = failure ?? "تعذّر إرسال شرحك";
+    setError(reason);
+    toast.error(reason);
+    if (planId && concept.openPlanId === null) onOpenPlan(planId);
   }
 
   async function hint(): Promise<void> {
@@ -456,10 +559,36 @@ export default function NourSessionPanel({ studentId, concept, lecture, onChange
                   </div>
                 </li>
               ))}
-              {busy === "answer" ? (
-                <li className="flex items-center gap-2 text-sm text-ink-500" role="status">
-                  <BotAvatar className="h-8 w-8" mood="thinking" /> <Spinner className="h-4 w-4" /> مرشد يفكّر في شرحك…
-                </li>
+              {pending ? (
+                <>
+                  <li className="flex flex-row-reverse gap-2" data-testid="pending-student">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-200 text-ink-700" aria-hidden>
+                      <User className="h-4 w-4" />
+                    </span>
+                    <div className="flex min-w-0 max-w-[92%] flex-col items-end gap-1.5 sm:max-w-[85%]">
+                      <div className="whitespace-pre-line break-words rounded-2xl rounded-se-sm bg-brand-800 px-4 py-3 text-[15px] font-medium leading-relaxed text-white shadow-sm" data-from="student">
+                        {pending.student}
+                      </div>
+                    </div>
+                  </li>
+                  <li className="flex gap-2" data-testid="pending-nour" data-streaming="true">
+                    <BotAvatar className="mt-0.5 h-8 w-8 shrink-0" mood={pending.nour ? "idle" : "thinking"} />
+                    <div className="flex min-w-0 max-w-[92%] flex-col gap-1.5 sm:max-w-[85%]">
+                      <div className="rounded-2xl rounded-ss-sm border border-brand-200 bg-brand-50 px-4 py-3 shadow-sm" data-from="nour" role="status">
+                        {pending.nour ? (
+                          <>
+                            <ChatText text={pending.nour} />
+                            <span className="ms-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-brand-600 align-middle" aria-hidden />
+                          </>
+                        ) : (
+                          <span className="flex items-center gap-2 text-sm text-ink-600" data-testid="nour-typing">
+                            <Spinner className="h-4 w-4" /> {pending.mode === "wait" ? "مرشد يراجع شرحك…" : "مرشد يكتب…"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                </>
               ) : null}
               {evaluation && active ? (
                 <li className="lg:hidden" data-testid="inline-eval">
@@ -527,6 +656,7 @@ export default function NourSessionPanel({ studentId, concept, lecture, onChange
             placeholder="اشرح لمرشد كأنك تعلّم تلميذاً لا يعرف الفكرة… أعطِ مثالاً وسبباً حيث يلزم."
             ariaLabel="شرحك لمرشد"
             maxLength={MAX_STUDENT_CHARS}
+            onFocus={warmServer}
             sendDisabled={busy !== null}
             busySend={busy === "answer"}
             inputTestId="answer-input"

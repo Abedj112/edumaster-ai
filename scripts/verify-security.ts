@@ -142,7 +142,7 @@ async function main(): Promise<void> {
   section("3) كل مسار API يرفض الطلب المجهول");
   const apiRoot = path.join(process.cwd(), "src", "app", "api");
   const routeFiles = walk(apiRoot).sort();
-  const PUBLIC = new Set(["auth/demo", "auth/google", "auth/google/callback", "auth/login", "auth/logout", "auth/me"]);
+  const PUBLIC = new Set(["auth/demo", "auth/google", "auth/google/callback", "auth/login", "auth/logout", "auth/me", "health/warm"]);
   const unguarded: string[] = [];
   let probed = 0;
   for (const file of routeFiles) {
@@ -163,6 +163,12 @@ async function main(): Promise<void> {
     }
   }
   check(`${probed} نقطة (مسار×طريقة) ترفض بلا جلسة بـ 401`, unguarded.length === 0, unguarded);
+  const warm = await import("../src/app/api/health/warm/route");
+  const warmReply = await invoke(warm.GET, "GET", "/api/health/warm");
+  check("health/warm عام عمداً: يردّ {ok:true} فقط بلا أي بيانات ولا ترويسات حساسة", warmReply.status === 200 && JSON.stringify(warmReply.json) === JSON.stringify({ ok: true }), warmReply);
+  const streamRoute = await import("../src/app/api/student/session/stream/route");
+  const streamAnon = await invoke(streamRoute.POST, "POST", "/api/student/session/stream", { body: { action: "answer", sessionId: "x", text: "شرحي" } });
+  check("student/session/stream بلا جلسة ⇒ 401 (لا بث ولا قراءة)", streamAnon.status === 401, streamAnon);
   const me = await import("../src/app/api/auth/me/route");
   const meReply = await invoke(me.GET, "GET", "/api/auth/me");
   check("auth/me بلا جلسة لا يكشف مستخدماً", meReply.json.user === null || meReply.json.user === undefined || meReply.status === 401, meReply.json);

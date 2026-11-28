@@ -42,6 +42,7 @@ import { checkRateLimit } from "@/lib/rateLimit";
 import { prepareTurnExtras } from "@/lib/nourAi";
 import { evaluateWithRag } from "@/lib/ragEvaluate";
 import { getDatabase } from "@/lib/db/storage";
+import { awaitSessionWrite } from "@/lib/sessionWrites";
 import { buildSessionView } from "@/lib/studentView";
 
 export const dynamic = "force-dynamic";
@@ -63,7 +64,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const params = request.nextUrl.searchParams;
     const target = resolveStudentTarget(guard, params.get("studentId"), "read");
     if (!target.ok) return target.response;
-    const db = guard.db;
+    /* دور مرشد الأخير يُحفَظ في الخلفية بعد بثّه: لا نقرأ لقطة قديمة قبل انتهاء كتابته. */
+    const db = (await awaitSessionWrite(params.get("sessionId"))) ? await getDatabase() : guard.db;
     const student = findStudent(db, target.studentId);
 
     const sessionId = params.get("sessionId");
@@ -103,6 +105,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const now = new Date();
 
   try {
+    await awaitSessionWrite(typeof value.sessionId === "string" ? value.sessionId : undefined);
     switch (value.action) {
       case "start": {
         const { value: started, revision } = await guardedUpdate((draft) => {

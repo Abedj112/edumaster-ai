@@ -33,13 +33,11 @@ export async function evaluateWithRag(db: EduMasterDatabase, input: RagEvaluateI
   const answer = input.studentTexts.join(" ").trim();
   const anchor = conceptAnchor(db, concept);
 
-  const retrievals: RetrievalResult[] = [];
-  if (answer) {
-    retrievals.push(
-      await retrieve(db, { query: truncate(answer, 1500), expansion: anchor.expansion, conceptId: concept.id, topK: 4 }, input.override),
-    );
-  }
-  retrievals.push(await retrieve(db, { query: anchor.query, expansion: anchor.expansion, conceptId: concept.id, topK: 4 }, input.override));
+  /* الاسترجاعان مستقلان (تضمين الاستعلام شبكياً): يعملان معاً بدل الانتظار المتسلسل لخفض زمن التقييم. */
+  const retrievals: RetrievalResult[] = await Promise.all([
+    ...(answer ? [retrieve(db, { query: truncate(answer, 1500), expansion: anchor.expansion, conceptId: concept.id, topK: 4 }, input.override)] : []),
+    retrieve(db, { query: anchor.query, expansion: anchor.expansion, conceptId: concept.id, topK: 4 }, input.override),
+  ]);
 
   const hits = mergeHits(retrievals, input.contextLimit ?? DEFAULT_CONTEXT_LIMIT);
   const contextTexts =

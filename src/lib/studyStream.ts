@@ -24,11 +24,34 @@ export interface StudyDone {
   finishReason: string | null;
 }
 
+export interface StudyHistoryItem {
+  role: "user" | "assistant";
+  text: string;
+}
+
 export interface StudyRequest {
   lectureId: string;
   page: number;
   kind: StudyKindClient;
   question?: string;
+  /** آخر رسائل المحادثة (حتى 6) لـ«اسأل» فقط؛ يقصّها الخادم أيضاً. */
+  history?: StudyHistoryItem[];
+}
+
+/** عدد آخر الرسائل المرسلة كسجل (يطابق حد الخادم). */
+export const STUDY_HISTORY_MAX = 6;
+
+/** يبني سجل آخر رسائل المحادثة (سؤال/جواب) من الرسائل المكتملة فقط، بنصوص مقصوصة. */
+export function buildStudyHistory(
+  messages: ReadonlyArray<{ question: string | null; kindLabel: string; text: string; status: string }>,
+): StudyHistoryItem[] {
+  const items: StudyHistoryItem[] = [];
+  for (const message of messages) {
+    if (message.status !== "done" || message.text.trim().length === 0) continue;
+    items.push({ role: "user", text: (message.question ?? message.kindLabel).slice(0, 400) });
+    items.push({ role: "assistant", text: message.text.slice(0, 400) });
+  }
+  return items.slice(-STUDY_HISTORY_MAX);
 }
 
 export interface StudyHandlers {

@@ -25,6 +25,8 @@ export const aiStudyBody = z.object({
   page: z.number().int().min(1).max(5000),
   kind: z.enum(AI_STUDY_KINDS),
   question: optionalText(400),
+  /** آخر رسائل المحادثة لـ«اسأل» (تُقصّ على الخادم إلى 6). */
+  history: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(2000) }).strict()).max(12).optional(),
 }).strict();
 export const aiGenerateBody = z.object({ conceptId: idString, kinds: z.array(z.enum(QUESTION_KINDS)).min(1).max(8).optional(), perKind: z.number().int().min(1).max(3).optional() });
 

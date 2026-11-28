@@ -15,8 +15,10 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { resolveStudentTarget, teacherSectionIds } from "@/lib/access";
 import { requireAuth } from "@/lib/auth";
+import { getDatabase } from "@/lib/db/storage";
 import { clientKey, errorMessage, fail, json } from "@/lib/http";
 import { checkRateLimit } from "@/lib/rateLimit";
+import { awaitSessionWrite } from "@/lib/sessionWrites";
 import { buildOverview, buildRoster } from "@/lib/studentView";
 import { isTeacherRole } from "@/lib/roles";
 
@@ -32,7 +34,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!query.ok) return query.response;
   try {
     const requested = request.nextUrl.searchParams.get("studentId");
-    const db = guard.db;
+    /* دور مرشد الأخير يُحفَظ في الخلفية بعد بثّه: لا نعرض لقطة إتقان قديمة قبل انتهاء كتابته. */
+    const db = (await awaitSessionWrite()) ? await getDatabase() : guard.db;
     const isStudent = guard.principal.kind === "user" && guard.principal.user.role === "student";
     if (!requested && !isStudent) {
       let students = buildRoster(db);

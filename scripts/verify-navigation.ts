@@ -236,6 +236,27 @@ async function main(): Promise<void> {
   check("المساعد الدراسي يستعمل ChatComposer ويطلب وضع التركيز عند onFocus مع شريط رجوع للشرائح", assistant.includes("<ChatComposer") && assistant.includes("onFocusModeChange?.(true)") && assistant.includes('backLabel="رجوع للشرائح"') && assistant.includes("<FocusBar"));
   check("القارئ: وضع تركيز المساعد fixed z-50 بارتفاع visualViewport ويخفي الترويسة والمستند وشريط التبويب", viewer.includes("fixed inset-x-0 top-0 z-50 h-[100dvh]") && viewer.includes("useVisualViewportBox(isMobile || aiFocus)") && viewer.includes("focusing ? \"hidden\" : \"flex\"") && viewer.includes("!keyboardOpen && !focusing"));
 
+  /* السرعة: بث SSE لجلسة المفاهيم + Groq/Gemini المباشر + التسخين + سياق مصغّر */
+  const streamRoute = read("src/app/api/student/session/stream/route.ts");
+  const warmRoute = read("src/app/api/health/warm/route.ts");
+  const nourStreamSrc = read("src/lib/nourStream.ts");
+  const nourClient = read("src/lib/nourStreamClient.ts");
+  const engineSrc = read("src/lib/aiEngine.ts");
+  const studyEngineSrc = read("src/lib/studyEngine.ts");
+  const sessionRoute = read("src/app/api/student/session/route.ts");
+  const overviewRoute = read("src/app/api/student/overview/route.ts");
+  const studyRouteSrc = read("src/app/api/ai/study/route.ts");
+  check("مسار بث جلسة المفاهيم: text/event-stream بلا تخزين مؤقت، وafter() يبقي الحفظ حيّاً بعد الرد", streamRoute.includes("text/event-stream") && streamRoute.includes("no-store, no-transform") && streamRoute.includes("x-accel-buffering") && /after\(\(\) => work\)/.test(streamRoute) && streamRoute.includes("requireRole") && streamRoute.includes("awaitSessionWrite"));
+  check("المسار لا يمرّر مفتاح الطالب الخاص إلى Groq (allowGroq من مصدر المفتاح)", streamRoute.includes('.source !== "request"') && streamRoute.includes("allowGroq"));
+  check("بث مرشد: يفصل النص (delta) عن التقييم (done) ويحفظ بعد الرد دون حجب، ويحفظ قبل done فقط عند انتهاء الجلسة", nourStreamSrc.includes('type: "delta"') && nourStreamSrc.includes('type: "done"') && nourStreamSrc.includes("trackSessionWrite") && nourStreamSrc.includes("streamFastChat") && nourStreamSrc.includes('"nourChat"') && nourStreamSrc.includes("outcome.ended") && nourStreamSrc.includes("evaluateWithRag"));
+  check("عميل البث يرسل POST ويحلّل SSE (لا EventSource) ويعلن الانقطاع بلا done", nourClient.includes("/api/student/session/stream") && nourClient.includes("parseSseBlock") && !nourClient.includes("EventSource") && nourClient.includes("انقطع البث"));
+  check("NourSessionPanel: شرح الطالب يظهر فوراً، ورد مرشد يُبثّ كلمة كلمة، والتحديث النهائي من done", nour.includes("streamNourTurn") && nour.includes('data-testid="pending-student"') && nour.includes('data-testid="pending-nour"') && nour.includes('data-streaming="true"') && nour.includes("requestAnimationFrame") && nour.includes("onDone") && !nour.includes("مرشد يفكّر في شرحك"));
+  check("التسخين: GET /api/health/warm عام ومحدود المعدّل ويُرجع {ok:true}، ويُستدعى عند فتح «دراستي» وعند اختيار مفهوم/التركيز على الكتابة", warmRoute.includes("pingDatabase") && warmRoute.includes("checkRateLimit") && warmRoute.includes("json({ ok: true })") && studentApp.includes("warmServer()") && nour.includes("warmServer") && nour.includes("onFocus={warmServer}"));
+  check("المحادثة السريعة: Groq أولاً عند GROQ_API_KEY مع رجوع فوري إلى Gemini flash-lite (thinkingBudget=0) في المحادثتين", engineSrc.includes("export async function* streamFastChat") && engineSrc.includes("groqEnabled()") && studyEngineSrc.includes("streamFastChat") && studyRouteSrc.includes("allowGroq") && read("src/lib/aiRoles.ts").includes("CHAT_MAX_TOKENS = 600") && read("src/lib/aiRoles.ts").includes("CHAT_HISTORY_MESSAGES = 6"));
+  check("الجلسة والنظرة العامة تنتظران أي كتابة معلّقة قبل القراءة (لا بيانات قديمة بعد البث)", sessionRoute.includes("awaitSessionWrite") && overviewRoute.includes("awaitSessionWrite") && read("src/lib/sessionWrites.ts").includes("awaitSessionWrite"));
+  check("المساعد الدراسي يرسل آخر 6 رسائل فقط كسجل، والخادم يقصّها", assistant.includes("buildStudyHistory") && studyRouteSrc.includes("history") && read("src/lib/schemas.ts").includes("history: z.array"));
+  check("README وCLAUDE.md يوثّقان GROQ_API_KEY ومسار البث ومسار warm", read("README.md").includes("GROQ_API_KEY") && read("README.md").includes("/api/health/warm") && read("CLAUDE.md").includes("GROQ_API_KEY") && read("CLAUDE.md").includes("session/stream"));
+
   console.log(`\nالنتيجة: ${passed} نجح، ${failed} فشل`);
   fs.rmSync(dataDir, { recursive: true, force: true });
   if (failed > 0) process.exit(1);

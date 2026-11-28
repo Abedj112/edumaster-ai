@@ -3,6 +3,17 @@
 دليل المشروع للمطوّرين ولأي وكيل برمجي (Claude Code). **الإصدار الحالي 3.0.0 (جاهزية الإنتاج — انظر «القسم −1» أدناه)؛ المرحلة 6 من 6 ✅ (1.0.0) — الخريطة المعرفية التفاعلية، لوحة الجودة والتنبؤ، تكامل Google Classroom.** ثم تحديث لاحق: دخول عبر Google ومجموعات بأكواد انضمام وحذف جولة العرض.
 
 
+## −5) استجابة فورية لمحادثات «دراستي» (يسبق باقي الوثيقة عند التعارض)
+
+- **بث جلسة المفاهيم**: `POST /api/student/session/stream` (`student`، SSE عبر ReadableStream، `maxDuration` 90، ترويسة `x-accel-buffering: no`). الجسم نفسه كـ `POST /api/student/session` بـ `action:"answer"`. الأحداث: `meta` ثم `delta` (نص مرشد) ثم `done` (`NourDonePayload`: `view` و`evaluation` و`finalText` و`replaced` و`mode`) أو `error`. المنطق في `lib/nourStream.ts` (`runNourTurn`) والعميل `lib/nourStreamClient.ts` (`streamNourTurn`، لا EventSource).
+- **وضعان للدور**: `stream` (الرد يُخطَّط من تقييم محلي لحظي ويُبثّ فوراً) و`wait` (يُنتظر التقييم الكامل ثم يُرسل `finalText`) — يُختار بـ `classifyTurn`. إن اختلف النص المحفوظ عن المبثوث يحمل `done` الحقلين `finalText` و`replaced` وتعرض الواجهة المحفوظ.
+- **الحفظ غير الحاجب**: `after()` + `lib/sessionWrites.ts` (`trackSessionWrite`/`awaitSessionWrite`): كل قراءة أو كتابة لاحقة للجلسة (`GET/POST /api/student/session`، `/api/student/overview`، والبث) تنتظر الكتابة المعلّقة. الدور الذي ينهي الجلسة يُحفظ قبل `done` لأن `applyTurn` يولّد معرّفات عشوائية.
+- **النموذج المباشر**: `aiModels.planChatModel`/`effectiveChatModel` — الأول `gemini-2.5-flash-lite` (`GEMINI_CHAT_MODEL` يغيّره) بمفتاح ذاكرة `chat:<model>` في `workingModels`. `aiRoles`: `CHAT_MAX_TOKENS=600` و`CHAT_HISTORY_MESSAGES=6` ودور `nourChat` (نص حر، thinkingBudget=0، `chat:true`).
+- **Groq**: `lib/groq.ts` (`GROQ_API_KEY`، `GROQ_MODEL`، `GROQ_BASE_URL`، قاطع دائرة 30ث، مهلة أول جزء 6ث ومهلة خمول 15ث) و`aiEngine.streamFastChat(config, request, {allowGroq})` يجرّب Groq ثم يرجع فوراً إلى Gemini قبل أول جزء. `allowGroq=false` عندما يرسل الطالب مفتاحه الخاص (`resolved.source === "request"`).
+- **التسخين**: `GET /api/health/warm` (مسار عام ضمن `PUBLIC` في verify-security، يردّ `{ok:true}` فقط، حد 30/دقيقة) + `lib/warm.ts` (`warmServer`، TTL 4 دقائق) من `StudentApp` (تبويبتا الرئيسية/المكتبة) و`NourSessionPanel` (فتح الجلسة وعند التركيز على الكتابة).
+- **المساعد الدراسي**: يرسل `history` (آخر 6 رسائل مكتملة، `buildStudyHistory`) لنوع «اسأل» فقط ويدخل الطلب كوسم `<history>` معقَّم.
+- **الفحوص**: `verify:study` (126) و`verify:security` (107) و`verify:navigation`.
+
 ## −4) وضع التركيز بملء الشاشة للمحادثة (يسبق باقي الوثيقة عند التعارض)
 
 - **المكونات المشتركة**: `components/FocusShell.tsx` (`FocusShell` Portal إلى `document.body` بـ `fixed inset-x-0 top-0 z-50 h-[100dvh]`، `FocusBar` شريط h-12، `useVisualViewportBox`، `useBodyScrollLock`) و`components/ChatParts.tsx` (`ChatComposer` textarea متمدد 60→160px بخط 16px مع Enter/Shift+Enter وsafe-area وزر ≥48px، و`ChatText`). أي محادثة جديدة للطالب تُبنى عليهما لا على حقول ad-hoc.
@@ -18,7 +29,7 @@
 - **`LibraryPanel.onReadingChange`** ⇒ `StudentApp` يخفي الشرائط المثبّتة ويعرض المحتوى بكامل العرض أثناء القراءة. الشرائط المثبّتة تبدأ من `top-14` كي لا تتداخل مع الشريط العلوي.
 - **الويدجات** (`FloatingWidgets`: الإشعارات + Gemini + زر القائمة للهاتف) لم تعد عائمة أسفل اليسار: في `AppShell` تُرسم داخل شريط `sticky top-0 z-40 h-14` (`data-testid="top-strip"`، `pointer-events-none` للشريط و`pointer-events-auto` للحبّة) أول عمود المحتوى، وفي الصفحة الرئيسية بجانب الشعار. `NotificationsCenter` يرسم لوحته عبر `createPortal` فلا يتأثر بالسياقات التراصّية.
 - **فخ مهم**: لا تستعمل `animation-fill-mode: both/forwards` مع `transform` على حاويات الصفحة (`animate-rise` الآن `backwards`)، لأن `transform` الباقي يجعل الحاوية أصل `position: fixed` ويُزيح كل العناصر الثابتة بداخلها.
-- **المساعد**: `TUTOR_MAX_TOKENS=850`، `meta` مبكر من `runStudy` (ثانٍ فقط عند اختلاف النموذج/تحذير)، كاش العميل في `sessionStorage` بمفتاح يتضمن `user.id`. الفحوص: `verify:study` (97) و`verify:navigation`.
+- **المساعد**: `TUTOR_MAX_TOKENS=600`، `meta` مبكر من `runStudy` (ثانٍ فقط عند اختلاف النموذج/تحذير)، كاش العميل في `sessionStorage` بمفتاح يتضمن `user.id`. الفحوص: `verify:study` (97) و`verify:navigation`.
 
 ## −2) تحسين الأداء — المساعد الدراسي المتدفق (يسبق باقي الوثيقة عند التعارض)
 
@@ -240,6 +251,8 @@ edumaster-ai/
 |---|---|
 | `GET /api/student/overview` | بلا معامل: قائمة الطلبة. مع `?studentId=`: المساقات والمحاضرات ذات **النطاق المعتمد** والمفاهيم المؤهلة (لها أسئلة `approved` منشورة) + الإتقان + الخطط + البثوث المباشرة |
 | `GET /api/student/session` | `?sessionId=` أو `?studentId=&conceptId=` → `SessionView` (رسائل، مراحل، نقاط رئيسة، صفحات الاستناد، الإتقان الحي) |
+| `POST /api/student/session/stream` | SSE لدور `answer` (meta/delta/done/error) — انظر القسم −5 |
+| `GET /api/health/warm` | عام: تسخين `SELECT 1`، يردّ `{ok:true}` |
 | `POST /api/student/session` | `start·answer·hint·end`. `start` يستأنف الجلسة الجارية (409 إن وُجدت خطة مفتوحة أو لا أسئلة معتمدة). `answer` يقيّم دلالياً (ذكاء أو محلي) ثم يكتب المحاولة والإتقان |
 | `GET /api/student/remedial` | `?studentId=&planId=` الخطة بمحتواها (يُستكمل محلياً إن غاب) |
 | `POST /api/student/remedial` | `complete_step` (بالترتيب؛ استجابة ≥ 12 كلمة أو `choice` لسؤال التحقق؛ الخاطئ لا يكتب) · `personalize` (ترقية بنموذج لغة) · `retry` (خطة جديدة بعد فشل التحقق) |

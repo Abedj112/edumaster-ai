@@ -20,7 +20,7 @@ import { FocusBar } from "@/components/FocusShell";
 import { useSession } from "@/components/session/SessionProvider";
 import { Spinner } from "@/components/ui";
 import { isExamActive, subscribeExam } from "@/lib/examGuard";
-import { streamStudy, type StudyKindClient, type StudyMeta } from "@/lib/studyStream";
+import { buildStudyHistory, streamStudy, type StudyKindClient, type StudyMeta } from "@/lib/studyStream";
 
 const KIND_LABEL: Record<StudyKindClient, string> = {
   explain: "شرح الصفحة",
@@ -163,6 +163,9 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
   const userId = user?.id ?? "anon";
   const examActive = useSyncExternalStore(subscribeExam, isExamActive, () => false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  /* آخر المحادثة بلا إعادة إنشاء run عند كل جزء: يُرسَل منها آخر 6 رسائل مع أسئلة «اسأل». */
+  const messagesRef = useRef<ChatMessage[]>([]);
+  messagesRef.current = messages;
   const [question, setQuestion] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
@@ -260,6 +263,7 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
         return;
       }
 
+      const history = next === "ask" ? buildStudyHistory(messagesRef.current.map((message) => ({ question: message.question, kindLabel: KIND_LABEL[message.kind], text: message.text, status: message.status }))) : [];
       setMessages((list) => [...list, base].slice(-HISTORY_MAX));
       const controller = new AbortController();
       controllerRef.current = controller;
@@ -269,7 +273,7 @@ export default function StudyAssistant({ lectureId, page, maxPage, pageEditable 
       try {
         await streamStudy(
           apiFetch,
-          { lectureId, page, kind: next, ...(normalizedQuestion ? { question: normalizedQuestion } : {}) },
+          { lectureId, page, kind: next, ...(normalizedQuestion ? { question: normalizedQuestion } : {}), ...(history.length > 0 ? { history } : {}) },
           {
             onMeta: (value) => {
               lastMeta = value;

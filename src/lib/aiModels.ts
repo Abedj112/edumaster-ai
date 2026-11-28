@@ -11,6 +11,8 @@
  *   تلقائياً إلى سلسلة المستوى المناسب، ويبقى الاسم الأصلي آخر محاولة فقط.
  * - إن أعاد المزوّد 404 لنموذج (إيقاف، أو اسم لم يُتح بعد) ينتقل الاستدعاء تلقائياً إلى التالي في
  *   السلسلة ويُحفظ النموذج العامل في الذاكرة فلا تتكرر المحاولات الفاشلة.
+ * - مسار المحادثة السريعة (planChatModel): gemini-2.5-flash-lite أولاً مباشرة ثم gemini-2.5-flash ثم الافتراضي الأحدث،
+ *   وآخر نموذج ناجح محفوظ في متغير على مستوى الوحدة فلا تُعاد التجربة الفاشلة في الطلبات التالية.
  */
 
 export type AiTier = "deep" | "fast";
@@ -135,6 +137,37 @@ export function orderedCandidates(baseUrl: string, plan: GeminiModelPlan): strin
   const recalled = recallWorkingModel(baseUrl, plan);
   if (!recalled) return plan.candidates;
   return dedupe([recalled, ...plan.candidates]);
+}
+
+/* ───── مسار المحادثة السريعة (جلسة المفاهيم + المساعد الدراسي) ───── */
+
+/** النموذج الأول المباشر للمحادثات الدراسية السريعة (يمكن تغييره بـ GEMINI_CHAT_MODEL). */
+export const GEMINI_CHAT_DEFAULT = GEMINI_FAST_LEGACY;
+
+/** أدنى سلسلة رجوع للمحادثة: النموذجان المستقران أولاً ثم الافتراضي الأحدث، فلا يمر البدء البارد بسلسلة نماذج فاشلة. */
+const CHAT_CHAIN: readonly string[] = [GEMINI_FAST_LEGACY, GEMINI_DEEP_LEGACY, GEMINI_FAST_DEFAULT];
+
+/**
+ * خطة نموذج المحادثة السريعة: gemini-2.5-flash-lite أولاً مباشرة (أو GEMINI_CHAT_MODEL)،
+ * والنموذج المخصص صراحةً (غير الافتراضي العام ولا اسماً قديماً) يُجرَّب قبله.
+ * لا تمر الطلبات بنماذج 3.x غير المتاحة لحسابات كثيرة إلا بعد فشل المستقرين.
+ */
+export function planChatModel(requestedRaw: string | null | undefined, env: NodeJS.ProcessEnv = process.env): GeminiModelPlan {
+  const requested = canonicalGeminiModel(requestedRaw ?? "");
+  const preferred = canonicalGeminiModel(env.GEMINI_CHAT_MODEL ?? "") || GEMINI_CHAT_DEFAULT;
+  const custom = requested !== "" && requested !== GEMINI_FAST_DEFAULT && requested !== GEMINI_DEEP_DEFAULT && !isLegacyGeminiAlias(requested) && MODEL_NAME_PATTERN.test(requested);
+  return {
+    requested: `chat:${custom ? requested : preferred}`,
+    tier: "fast",
+    redirected: false,
+    candidates: dedupe([...(custom ? [requested] : []), MODEL_NAME_PATTERN.test(preferred) ? preferred : GEMINI_CHAT_DEFAULT, ...CHAT_CHAIN]),
+  };
+}
+
+/** النموذج المتوقع للمحادثة (للشارة) دون استدعاء: النموذج العامل المحفوظ في الوحدة أو أول مرشح. */
+export function effectiveChatModel(baseUrl: string, requestedRaw: string | null | undefined, env: NodeJS.ProcessEnv = process.env): string {
+  const plan = planChatModel(requestedRaw, env);
+  return recallWorkingModel(baseUrl, plan) ?? plan.candidates[0] ?? GEMINI_CHAT_DEFAULT;
 }
 
 /** النموذج الأقرب لما سيُستخدم فعلياً (للشارات) دون إجراء أي استدعاء. */

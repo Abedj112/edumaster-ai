@@ -7,10 +7,11 @@
  */
 
 import { surfaceKeywords } from "@/lib/contentAnalysis";
-import { streamModel, type AiConfig } from "@/lib/aiEngine";
-import { effectiveGeminiModel } from "@/lib/aiModels";
+import { streamFastChat, type AiConfig } from "@/lib/aiEngine";
+import { effectiveChatModel } from "@/lib/aiModels";
 import { roleRequest } from "@/lib/aiRoles";
-import { STUDY_LIMITS, neutralizeTags, type StudyContext, type StudyKind } from "@/lib/studyContext";
+import { groqEnabled, groqModel } from "@/lib/groq";
+import { STUDY_LIMITS, neutralizeTags, type ChatHistoryTurn, type StudyContext, type StudyKind } from "@/lib/studyContext";
 import { getStudyCache, isCacheableKind, putStudyCache, studyCacheKey } from "@/lib/studyCache";
 import { TfIdfModel, contentStems, cosine, splitSentences, truncate } from "@/lib/text";
 
@@ -23,16 +24,27 @@ export const STUDY_KIND_LABELS: Record<StudyKind, string> = {
 
 export const NOT_FOUND_ANSWER = "لم أجد ذلك في الصفحات المتاحة لك.";
 
+/** آخر رسائل المحادثة (حتى 6) كنص بيانات مختصر: لفهم الأسئلة المتتابعة فقط، لا مصدر للمعلومات. */
+export function historyBlock(history: readonly ChatHistoryTurn[] | undefined): string {
+  const recent = (history ?? []).slice(-STUDY_LIMITS.historyMessages);
+  const lines = recent
+    .map((turn) => ({ turn, text: neutralizeTags(turn.text).replace(/\s+/g, " ").trim().slice(0, STUDY_LIMITS.historyChars) }))
+    .filter((entry) => entry.text.length > 0)
+    .map((entry) => `${entry.turn.role === "user" ? "الطالب" : "المساعد"}: ${entry.text}`);
+  return lines.length > 0 ? `\n\n<history>\n${lines.join("\n")}\n</history>` : "";
+}
+
 /** نص الطلب للنموذج: التعليمات خارج <data>، والسياق وسؤال الطالب بيانات داخل وسوم. */
-export function studyPrompt(kind: StudyKind, ctx: StudyContext, page: number, question?: string): string {
+export function studyPrompt(kind: StudyKind, ctx: StudyContext, page: number, question?: string, history?: readonly ChatHistoryTurn[]): string {
   const task: Record<StudyKind, string> = {
     explain: `اشرح محتوى الصفحة ${page} في 4 إلى 6 نقاط قصيرة (لا تتجاوز 110 كلمات): الفكرة الرئيسة أولاً ثم أهم التفاصيل، ومثال من النص إن وُجد.`,
     summarize: `لخّص الصفحة ${page} في 3 إلى 5 نقاط قصيرة جداً بمصطلحات المحاضرة، بلا إضافة من خارج النص.`,
     questions: `ضع 4 أسئلة تدريبية قصيرة (فهم، تطبيق، تعليل) على الصفحة ${page}، ولكل سؤال تلميح من بضع كلمات لا يكشف الإجابة. رقّم الأسئلة.`,
-    ask: "أجب عن سؤال الطالب بجملتين إلى أربع نقاط قصيرة من النص فقط، واذكر رقم الصفحة التي استندت إليها.",
+    ask: "أجب عن سؤال الطالب بجملتين إلى أربع نقاط قصيرة من النص فقط، واذكر رقم الصفحة التي استندت إليها. إن وُجد <history> فهو آخر رسائل المحادثة لفهم الأسئلة المتتابعة فقط وليس مصدراً للمعلومات.",
   };
   const asked = kind === "ask" && question ? `\n\n<question>\n${neutralizeTags(question).slice(0, STUDY_LIMITS.questionChars)}\n</question>` : "";
-  return `${task[kind]}\nالصفحة الحالية التي يقرؤها الطالب هي الصفحة ${page}.${asked}\n\n<data>\n${ctx.text}\n</data>`;
+  const past = kind === "ask" ? historyBlock(history) : "";
+  return `${task[kind]}\nالصفحة الحالية التي يقرؤها الطالب هي الصفحة ${page}.${asked}${past}\n\n<data>\n${ctx.text}\n</data>`;
 }
 
 /* ═══════════ المحرك المحلي (احتياطي بلا نموذج) ═══════════ */
@@ -139,6 +151,10 @@ export interface RunStudyInput {
   signal?: AbortSignal;
   /** تحذير جاهز من حل الإعدادات (مثل مفتاح غير صالح من الواجهة). */
   warning?: string | null;
+  /** آخر رسائل المحادثة (لـ«اسأل» فقط): تُقصّ إلى 6 رسائل. */
+  history?: readonly ChatHistoryTurn[];
+  /** هل يُسمح بمسار Groq الفائق السرعة؟ (لا إذا أرسل الطالب مفتاحه الخاص فيُحترم مزوّده). */
+  allowGroq?: boolean;
 }
 
 const LOCAL_CHUNK = 48;
@@ -171,27 +187,33 @@ export async function* runStudy(input: RunStudyInput): AsyncGenerator<StudyStrea
     yield { type: "done", chars: text.length, ms: Date.now() - started, cached: false, finishReason: "LOCAL" };
   };
 
-  if (!input.config) {
+  const useGroq = input.allowGroq !== false && groqEnabled();
+  if (!input.config && !useGroq) {
     yield* local("لا يوجد مفتاح ذكاء اصطناعي مفعّل؛ عُرضت إجابة المحرك المحلي المقتبسة من المحاضرة.");
     return;
   }
 
-  const request = { ...roleRequest("tutor", studyPrompt(kind, ctx, input.page, input.question)), ...(input.signal ? { signal: input.signal } : {}) };
+  const request = { ...roleRequest("tutor", studyPrompt(kind, ctx, input.page, input.question, input.history)), ...(input.signal ? { signal: input.signal } : {}) };
   let full = "";
   let announced = false;
   let finishReason: string | null = null;
   let model = "";
   /* حدث meta فوري قبل انتظار أول جزء من النموذج: تظهر الشارة وحالة «جارٍ التحضير» للطالب من أول بايت،
      ويُرسَل meta مُحدَّث لاحقاً فقط إن اختلف النموذج الفعلي (رجوع عند 404) . */
-  const expected = input.config.provider === "gemini" ? effectiveGeminiModel(input.config.baseUrl, input.config.fastModel, "fast") : input.config.fastModel;
-  yield { type: "meta", source: "ai", model: expected, provider: input.config.provider, cached: false, ...base, warnings };
+  const config = input.config;
+  const expectedProvider = useGroq ? "groq" : (config?.provider ?? null);
+  const expected = useGroq ? groqModel() : config?.provider === "gemini" ? effectiveChatModel(config.baseUrl, config.fastModel) : (config?.fastModel ?? null);
+  yield { type: "meta", source: "ai", model: expected, provider: expectedProvider, cached: false, ...base, warnings };
+  let actualProvider = expectedProvider;
   try {
-    for await (const event of streamModel(input.config, request)) {
+    for await (const event of streamFastChat(config, request, { allowGroq: input.allowGroq !== false })) {
       if (event.type === "start") {
         announced = true;
         model = event.model;
+        const provider = event.provider ?? config?.provider ?? null;
+        actualProvider = provider;
         const extra = event.fellBackFrom ? [`النموذج ${event.fellBackFrom} غير متاح؛ استُخدم ${event.model}.`] : [];
-        if (extra.length > 0 || event.model !== expected) yield { type: "meta", source: "ai", model: event.model, provider: input.config.provider, cached: false, ...base, warnings: [...warnings, ...extra] };
+        if (extra.length > 0 || event.model !== expected || provider !== expectedProvider) yield { type: "meta", source: "ai", model: event.model, provider, cached: false, ...base, warnings: [...warnings, ...extra] };
       } else if (event.type === "delta") {
         full += event.text;
         yield { type: "delta", text: event.text };
@@ -210,7 +232,7 @@ export async function* runStudy(input: RunStudyInput): AsyncGenerator<StudyStrea
   }
 
   if (cacheKey && full.trim().length >= 20 && finishReason !== "MAX_TOKENS" && finishReason !== "SAFETY") {
-    putStudyCache(cacheKey, { text: full, model, provider: input.config.provider });
+    putStudyCache(cacheKey, { text: full, model, provider: actualProvider ?? "unknown" });
   }
   yield { type: "done", chars: full.length, ms: Date.now() - started, cached: false, finishReason };
 }

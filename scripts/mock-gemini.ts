@@ -3,6 +3,7 @@
  *
  * يحاكي:
  *   POST /v1beta/models/{model}:generateContent       (systemInstruction + generationConfig + responseSchema)
+ *   POST /openai/v1/chat/completions                  (Groq المتوافق مع OpenAI، ببث SSE؛ GROQ_BASE_URL=<url>/openai)
  *   POST /v1beta/models/{model}:batchEmbedContents    (تضمينات حتمية 768 بُعداً)
  *   GET  /_debug/log                                   (سجل الطلبات للفحص)
  *
@@ -29,10 +30,14 @@ export interface MockOptions {
   streamDelayMs?: number;
   /** يُنهي البث بخطأ بعد هذا العدد من الأجزاء (لاختبار انقطاع منتصف الإجابة). */
   failStreamAfterChunks?: number;
+  /** يجعل مسار Groq يردّ بهذه الحالة (مثل 429 أو 401) بدل البث. */
+  groqStatus?: number;
+  /** فاصل زمني بين أجزاء بث Groq (ms). الافتراضي 8. */
+  groqDelayMs?: number;
 }
 
 export interface MockLogEntry {
-  kind: "generate" | "embed";
+  kind: "generate" | "embed" | "groq";
   model: string;
   status: number;
   role: string;
@@ -115,6 +120,12 @@ function tutorText(prompt: string): string {
   const page = /الصفحة (\d+)/.exec(prompt)?.[1] ?? "؟";
   const sample = (/=== الصفحة الحالية[^=]*===\n([^\n]{0,80})/.exec(prompt)?.[1] ?? "").trim();
   return `إجابة المساعد الدراسي التجريبية عن الصفحة ${page}. - النقطة الأولى هي ${sample}. - النقطة الثانية تتعلق بالمفهوم الرئيسي. - النقطة الثالثة تلخّص الفكرة بإيجاز.`;
+}
+
+/** رد مرشد المتدفق (نص حر لا JSON): يحوي سؤالاً واحداً ينتهي بـ«؟». */
+function nourText(prompt: string): string {
+  const understood = /ما فهمه مرشد من الطالب حتى الآن: ([^\n]{0,60})/.exec(prompt)?.[1] ?? "";
+  return `يا معلّمي، فهمتُ منك ${understood.split("،")[0] ?? ""} لكنني ما زلت محتاراً. هل توضّح لي الفكرة الناقصة بمثال صغير؟`;
 }
 
 function answerFor(role: string, prompt: string): unknown {
@@ -204,6 +215,49 @@ export async function startMockGemini(port = 0, options: MockOptions = {}): Prom
       const finish = (): void => {
         const url = request.url ?? "";
         if (request.method === "GET" && url === "/_debug/log") return respond(200, log);
+        if (request.method === "POST" && url === "/openai/v1/chat/completions") {
+          let groqBody: { model?: string; stream?: boolean; max_tokens?: number; temperature?: number; messages?: Array<{ role: string; content: string }> };
+          try {
+            groqBody = JSON.parse(raw) as typeof groqBody;
+          } catch {
+            return respond(400, { error: { message: "Invalid JSON" } });
+          }
+          const system = groqBody.messages?.find((message) => message.role === "system")?.content ?? "";
+          const prompt = groqBody.messages?.find((message) => message.role === "user")?.content ?? "";
+          const role = roleOf(system);
+          const authorized = typeof request.headers.authorization === "string" && request.headers.authorization.startsWith("Bearer ") && request.headers.authorization.length > 12;
+          const status = !authorized ? 401 : (options.groqStatus ?? 200);
+          log.push({
+            kind: "groq", model: groqBody.model ?? "", status, role, temperature: typeof groqBody.temperature === "number" ? groqBody.temperature : null,
+            maxOutputTokens: typeof groqBody.max_tokens === "number" ? groqBody.max_tokens : null, mimeType: null, hasSystemInstruction: system.length > 0,
+            schemaType: null, schemaHasUppercaseTypes: false, apiKeyHeader: authorized, batchSize: 0, taskType: null, thinkingBudget: null,
+            streaming: groqBody.stream === true, prompt, system,
+          });
+          if (status !== 200) return respond(status, { error: { message: status === 429 ? "Rate limit reached" : "Invalid API Key", type: "error" } });
+          const full = role === "tutor" ? tutorText(prompt) : role === "nour" ? nourText(prompt) : "رد تجريبي من Groq؟";
+          const words = full.split(/(?<=\s)/u);
+          const parts: string[] = [];
+          for (let at = 0; at < words.length; at += 2) parts.push(words.slice(at, at + 2).join(""));
+          response.statusCode = 200;
+          response.setHeader("content-type", "text/event-stream");
+          response.setHeader("cache-control", "no-cache");
+          const delay = options.groqDelayMs ?? 8;
+          let sent = 0;
+          const pump = (): void => {
+            const part = parts[sent];
+            if (part === undefined) {
+              response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`);
+              response.write("data: [DONE]\n\n");
+              response.end();
+              return;
+            }
+            sent += 1;
+            response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: part }, finish_reason: null }] })}\n\n`);
+            setTimeout(pump, delay);
+          };
+          pump();
+          return undefined;
+        }
         const match = /^\/v1beta\/models\/([^:]+):(generateContent|streamGenerateContent|batchEmbedContents)(?:\?.*)?$/.exec(url);
         if (request.method !== "POST" || !match) return respond(404, { error: { code: 404, message: "not found" } });
         const model = decodeURIComponent(match[1] ?? "");
@@ -270,7 +324,7 @@ export async function startMockGemini(port = 0, options: MockOptions = {}): Prom
         entry.prompt = prompt;
         log.push(entry);
         if (action === "streamGenerateContent") {
-          const full = role === "tutor" ? tutorText(prompt) : JSON.stringify(answerFor(role, prompt));
+          const full = role === "tutor" ? tutorText(prompt) : role === "nour" ? nourText(prompt) : JSON.stringify(answerFor(role, prompt));
           const words = full.split(/(?<=\s)/u);
           const parts: string[] = [];
           for (let at = 0; at < words.length; at += 3) parts.push(words.slice(at, at + 3).join(""));
