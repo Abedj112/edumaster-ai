@@ -19,9 +19,12 @@ import IconTile from "@/components/IconTile";
 import { readResult, useSession } from "@/components/session/SessionProvider";
 import type { Bootstrap, BootstrapCourse, BootstrapLecture, LectureDetail } from "@/components/teacher/types";
 import { Button, Field, INPUT_CLASS, Spinner, useToast } from "@/components/ui";
+import UploadProgress from "@/components/UploadProgress";
 import { useGroups } from "@/components/useGroups";
 import type { LectureListItem } from "@/app/api/lectures/route";
 import { BLOOM_LABELS, DIFFICULTY_LABELS } from "@/lib/labels";
+import { LECTURE_UPLOAD_MAX_MB } from "@/lib/uploadLimits";
+import { uploadFileChunked, validateUploadFile, type ChunkedUploadResult } from "@/lib/uploadClient";
 
 const DocumentViewer = dynamic(() => import("@/components/viewer/DocumentViewer"), {
   loading: () => (
@@ -41,8 +44,8 @@ interface UploadResponse {
   scopeNote: string;
 }
 
-/* 4MB على Vercel (حد الدوال ~4.5MB) و15MB خلاف ذلك؛ يأتي من next.config.mjs. */
-const MAX_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB ?? "15") || 15;
+/* الرفع مجزَّأ (كل جزء ≤ 3MB) فيتجاوز حدّ Vercel ~4.5MB؛ الحدّ الفعلي لمحاضرات الدكتور 50MB. */
+const MAX_MB = LECTURE_UPLOAD_MAX_MB;
 
 /**
  * نافذة حوار تُرسم داخل document.body (createPortal): الحاوية fixed inset-0 z-[9999] وتوسّط النافذة أفقياً وعمودياً مهما كان
@@ -166,6 +169,8 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
   const [title, setTitle] = useState("");
   const [chapter, setChapter] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [percent, setPercent] = useState(0);
+  const [phase, setPhase] = useState<"sending" | "analyzing">("sending");
   const [last, setLast] = useState<UploadResponse | null>(null);
 
   const close = useCallback(() => {
@@ -176,18 +181,25 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
 
   async function upload(): Promise<void> {
     if (!file) return;
-    if (file.size > MAX_MB * 1024 * 1024) {
-      toast.error(`حجم الملف (${(file.size / 1024 / 1024).toFixed(1)}MB) يتجاوز الحد المسموح ${MAX_MB}MB. اضغط الـPDF أو قسّمه إلى أجزاء أصغر.`);
-      return;
-    }
-    if (file.size === 0) {
-      toast.error("الملف فارغ.");
+    const invalid = validateUploadFile(file, "lecture");
+    if (invalid) {
+      toast.error(invalid);
       return;
     }
     setUploading(true);
+    setPercent(0);
+    setPhase("sending");
+    let uploaded: ChunkedUploadResult | null = null;
     try {
+      try {
+        uploaded = await uploadFileChunked({ file, purpose: "lecture", onProgress: setPercent });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "تعذّر رفع الملف. تحقق من الإنترنت وأعد المحاولة.");
+        return;
+      }
+      setPhase("analyzing");
       const form = new FormData();
-      form.set("file", file);
+      form.set("uploadId", uploaded.uploadId);
       form.set("courseId", course.id);
       if (title.trim()) form.set("title", title.trim());
       if (chapter.trim()) form.set("chapter", chapter.trim());
@@ -195,7 +207,7 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
       try {
         response = await apiFetch("/api/lectures/upload", { method: "POST", body: form });
       } catch {
-        toast.error("تعذّر الاتصال بالخادم أثناء الرفع. تحقق من الإنترنت وأعد المحاولة.");
+        toast.error("تعذّر الاتصال بالخادم أثناء التحليل. تحقق من الإنترنت وأعد المحاولة.");
         return;
       }
       const result = await readResult<UploadResponse>(response);
@@ -218,14 +230,14 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
   return (
     <PortalDialog open={open} onClose={close} title={`رفع مصدر إلى ${course.name}`} wide busy={uploading} testId="upload-dialog">
       <p className="mb-4 text-sm text-ink-600">
-        PDF أو TXT أو Markdown (حتى {MAX_MB}MB). يُستخرج النص الحقيقي لكل صفحة ويُرقَّم تراكمياً بعد صفحة {course.totalPages}، ثم تُستخرج المفاهيم وتُولَّد أسئلة مسودّة <strong>غير معتمدة</strong>.
+        PDF أو PPTX أو DOCX أو TXT أو Markdown (حتى {MAX_MB}MB؛ يُرفع الملف على أجزاء صغيرة فلا يتأثر بحدّ الاستضافة). يُستخرج النص الحقيقي لكل صفحة ويُرقَّم تراكمياً بعد صفحة {course.totalPages}، ثم تُستخرج المفاهيم وتُولَّد أسئلة مسودّة <strong>غير معتمدة</strong>.
       </p>
       <div className="space-y-3">
         <Field label="الملف">
           <input
             ref={fileRef}
             type="file"
-            accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
+            accept=".pdf,.pptx,.docx,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
             onChange={(event) => setFile(event.target.files?.[0] ?? null)}
             className={`${INPUT_CLASS} file:me-3 file:rounded-md file:border-0 file:bg-brand-700 file:px-3 file:py-1 file:text-sm file:font-semibold file:text-white`}
             data-testid="upload-file"
@@ -249,9 +261,14 @@ function UploadModal({ open, onClose, course, onUploaded }: { open: boolean; onC
           </Button>
         </div>
       </div>
-      {uploading ? (
+      {uploading && phase === "sending" ? (
+        <div className="mt-3">
+          <UploadProgress percent={percent} label={`جارٍ رفع «${file?.name ?? "الملف"}»…`} testId="upload-progress" />
+        </div>
+      ) : null}
+      {uploading && phase === "analyzing" ? (
         <p className="mt-3 flex items-center gap-2 text-sm text-ink-600" role="status">
-          <Spinner /> جارٍ استخراج النص وتحليل المفاهيم… قد يستغرق ذلك دقيقة مع نموذج الذكاء.
+          <Spinner /> اكتمل الرفع (100%). جارٍ استخراج النص وتحليل المفاهيم… قد يستغرق ذلك دقيقة مع نموذج الذكاء.
         </p>
       ) : null}
       {last ? (

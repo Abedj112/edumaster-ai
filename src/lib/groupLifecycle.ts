@@ -5,14 +5,15 @@
  *  - المدرس صاحب المجموعة: أرشفة، استعادة، حذف (الحذف لا يتم إلا لمجموعة مؤرشفة وبكتابة اسمها للتأكيد).
  *  - الطالب: يخفي/يُرجع المجموعة في قائمته الشخصية فقط (لا يملك حذفها ولا يؤثر على المدرس أو الطلبة الآخرين).
  *
- * الحذف النهائي يمسح البيانات التشغيلية (كشوف الحضور وجلسات QR والكويزات والاستطلاعات وخطط المدرس) ويفرغ المجموعة من
+ * الحذف النهائي يمسح البيانات التشغيلية (كشوف الحضور وجلسات QR والكويزات والاستطلاعات وخطط المدرس والواجبات وتسليماتها وملفاتها؛ تُؤرشَف بيانات الواجبات الوصفية أولاً) ويفرغ المجموعة من
  * الأعضاء والكود والغلاف، لكنه يُبقي سجلاً هيكلياً فارغاً (deletedAt) لأن سجل الرسائل والأسئلة المجهولة والإشعارات
  * دائم غير قابل للحذف بالتصميم؛ فلا تبقى أي إشارة معلّقة إلى مجموعة غير موجودة.
  */
 
+import { assignmentsOfSection, removeAssignments } from "@/lib/assignments";
 import { notifyStudents } from "@/lib/messages";
 import { ApiError } from "@/lib/mutate";
-import type { EduMasterDatabase, ID, Section, Student } from "@/types/edumaster";
+import type { Assignment, AssignmentSubmission, EduMasterDatabase, ID, Section, Student } from "@/types/edumaster";
 
 export { assertWritableSection, isActiveSection, sectionStatus, type GroupLifecycleStatus } from "@/lib/groupState";
 
@@ -75,7 +76,15 @@ export function restoreSection(draft: EduMasterDatabase, teacherId: ID, sectionI
 }
 
 /** الحذف النهائي لمجموعة مؤرشفة بعد تأكيد صريح بكتابة اسمها (أو رمزها). لا رجعة فيه. */
-export function deleteSection(draft: EduMasterDatabase, teacherId: ID, sectionId: unknown, confirmText: unknown, now: Date = new Date()): { name: string } {
+export interface DeletedSectionResult {
+  name: string;
+  /** واجبات المجموعة المحذوفة مع تسليماتها (لأرشفة بياناتها الوصفية). */
+  removedAssignments: Array<{ assignment: Assignment; submissions: AssignmentSubmission[] }>;
+  /** ملفات الواجبات والتسليمات التي يجب حذف بايتاتها بعد نجاح الحفظ. */
+  fileIds: string[];
+}
+
+export function deleteSection(draft: EduMasterDatabase, teacherId: ID, sectionId: unknown, confirmText: unknown, now: Date = new Date()): DeletedSectionResult {
   const section = ownedLifecycleSection(draft, teacherId, sectionId);
   if (!section.archivedAt) throw new ApiError("أرشِف المجموعة أولاً؛ الحذف النهائي لا يتم إلا لمجموعة مؤرشفة", 409, { code: "archive_first" });
   const name = displayName(section);
@@ -102,6 +111,10 @@ export function deleteSection(draft: EduMasterDatabase, teacherId: ID, sectionId
   draft.liveQuizzes = draft.liveQuizzes.filter((item) => item.sectionId !== section.id);
   draft.polls = draft.polls.filter((item) => item.sectionId !== section.id);
   draft.teacherPlans = draft.teacherPlans.filter((item) => item.sectionId !== section.id);
+  const sectionAssignments = assignmentsOfSection(draft, section.id);
+  const removed = removeAssignments(draft, sectionAssignments);
+  /* أي تسليم يتيم بمعرّف المجموعة نفسها يُزال أيضاً (حماية من بقايا بيانات). */
+  draft.assignmentSubmissions = draft.assignmentSubmissions.filter((item) => item.sectionId !== section.id);
 
   delete section.onlineLecture;
   section.studentIds = [];
@@ -111,7 +124,7 @@ export function deleteSection(draft: EduMasterDatabase, teacherId: ID, sectionId
   section.inviteEnabled = false;
   delete section.coverImage;
   section.deletedAt = now.toISOString();
-  return { name };
+  return { name, removedAssignments: removed.all, fileIds: removed.fileIds };
 }
 
 /** الطالب يخفي مجموعة من قائمته الشخصية (أرشفة شخصية) أو يعيدها؛ لا يمس بيانات المجموعة. */

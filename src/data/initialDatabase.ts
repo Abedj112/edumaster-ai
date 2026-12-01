@@ -58,6 +58,8 @@ export function createEmptyDatabase(now: Date = new Date()): EduMasterDatabase {
     attendanceSessions: [],
     teacherPlans: [],
     confidentialMessages: [],
+    assignments: [],
+    assignmentSubmissions: [],
     qa: { departments: [], colleges: [] },
   };
 }

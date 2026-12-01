@@ -574,7 +574,7 @@ async function main(): Promise<void> {
   delete legacy.messages;
   legacy.meta.schemaVersion = 3;
   const migrated = storage.migrateStored(legacy);
-  check("قاعدة بالمخطط 3 تُرحَّل إلى 10 بمصفوفات فارغة", migrated !== null && migrated.meta.schemaVersion === seed.SCHEMA_VERSION && seed.SCHEMA_VERSION === 10 && migrated.liveQuizzes.length === 0 && migrated.attendance.length === 0 && migrated.notifications.length === 0 && migrated.classroomSyncs.length === 0 && migrated.classroomLinks.length === 0);
+  check("قاعدة بالمخطط 3 تُرحَّل إلى 11 بمصفوفات فارغة", migrated !== null && migrated.meta.schemaVersion === seed.SCHEMA_VERSION && seed.SCHEMA_VERSION === 11 && migrated.liveQuizzes.length === 0 && migrated.attendance.length === 0 && migrated.notifications.length === 0 && migrated.classroomSyncs.length === 0 && migrated.classroomLinks.length === 0);
   check("الترحيل يحفظ الحسابات وسائر البيانات", migrated !== null && migrated.users.length === legacy.users.length && migrated.students.length === legacy.students.length);
   check("القاعدة المرحَّلة سليمة", migrated !== null && integrity.validateDatabase(migrated).errors === 0);
   const legacyV2 = JSON.parse(JSON.stringify(seed.createSeedDatabase(new Date("2026-03-01T00:00:00Z")))) as Record<string, any>;

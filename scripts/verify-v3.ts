@@ -1,6 +1,6 @@
 /**
  * فحص الإصدار 2.1: دورة حياة المجموعة (أرشفة/استعادة/حذف/إخفاء الطالب)، الحضور بـ QR المتجدد، الخطط العلاجية للمدرس،
- * وترحيل قاعدة المخطط 7 (livePulses) إلى 8. يعمل عبر معالجات المسارات الحقيقية على بيانات العرض في مجلد مؤقت.
+ * وترحيل قاعدة المخطط 7 (livePulses) حتى المخطط الحالي 10. يعمل عبر معالجات المسارات الحقيقية على بيانات العرض في مجلد مؤقت.
  * التشغيل: npm run verify:v3
  */
 import fs from "node:fs";
@@ -33,6 +33,7 @@ async function main(): Promise<void> {
   const storage = await import("../src/lib/db/storage");
   const integrity = await import("../src/lib/integrity");
   const qr = await import("../src/lib/attendanceQr");
+  const qrTiming = await import("../src/lib/qrTiming");
   const plans = await import("../src/lib/teacherPlans");
   const lifecycle = await import("../src/lib/groupLifecycle");
   const demoRoute = await import("../src/app/api/auth/demo/route");
@@ -97,16 +98,20 @@ async function main(): Promise<void> {
   check("بيانات العرض: مجموعة للمدرس فيها ليان", Boolean(mine));
 
   /* ───────────── 1) الحضور بـ QR ───────────── */
-  section("1) الحضور بـ QR: رمز يتجدد كل 8 ثوانٍ مع سماح ≤ ثانيتين");
+  section("1) الحضور بـ QR: رمز يتجدد كل 15 ثانية مع سماح ≤ ثانيتين");
   const now = Date.now();
-  const slotBase = Math.floor(now / 15_000) * 15_000;
+  const PERIOD = 15_000;
+  const slotBase = Math.floor(now / PERIOD) * PERIOD;
   const t1 = qr.currentToken("qrs-x", slotBase + 100);
-  const t2 = qr.currentToken("qrs-x", slotBase + 8_100);
-  check("الرمز يتغير كل شريحة (15 ث)", t1.token !== t2.token && t1.periodMs === 15_000 && qr.QR_PERIOD_MS === 15_000);
-  check("بقية الصلاحية داخل الشريحة", t1.expiresInMs > 0 && t1.expiresInMs <= 15_000);
-  check("الرمز الحالي مقبول", qr.verifyToken("qrs-x", t1.token, slotBase + 100) && qr.verifyToken("qrs-x", t1.token, slotBase + 7_999));
-  check("هامش السماح ≤ 2 ث: رمز الشريحة السابقة يُقبل في أول ثانيتين من الشريحة التالية", qr.QR_GRACE_MS === 2_000 && qr.verifyToken("qrs-x", t1.token, slotBase + 15_000 + 1_500) && qr.verifyToken("qrs-x", t1.token, slotBase + 15_000 + 2_000));
-  check("بعد الهامش (2.5 ث) أو بعد شريحتين يُرفض (منع تمرير الصورة لزميل غائب)", !qr.verifyToken("qrs-x", t1.token, slotBase + 15_000 + 2_500) && !qr.verifyToken("qrs-x", t1.token, slotBase + 16_100) && !qr.verifyToken("qrs-x", t1.token, now + 31_000));
+  const t2 = qr.currentToken("qrs-x", slotBase + PERIOD + 100);
+  check("الرمز يتغير كل شريحة (15 ث)", t1.token !== t2.token && t1.periodMs === PERIOD && qr.QR_PERIOD_MS === PERIOD);
+  check("ثوابت التوقيت المشتركة مع الواجهة: 15 ث وسماح 2 ث", qrTiming.QR_PERIOD_MS === PERIOD && qrTiming.QR_PERIOD_SECONDS === 15 && qrTiming.QR_GRACE_MS === 2_000);
+  check("بقية الصلاحية داخل الشريحة", t1.expiresInMs > 0 && t1.expiresInMs <= PERIOD && qr.currentToken("qrs-x", slotBase).expiresInMs === PERIOD);
+  check("الرمز الحالي مقبول طوال الشريحة", qr.verifyToken("qrs-x", t1.token, slotBase + 100) && qr.verifyToken("qrs-x", t1.token, slotBase + 7_000) && qr.verifyToken("qrs-x", t1.token, slotBase + PERIOD - 1));
+  check("شريحة 8 ثوانٍ القديمة لم تعد معتمدة: رمز عند +9 ث ما زال الحالي نفسه", qr.currentToken("qrs-x", slotBase + 9_000).token === t1.token && qr.currentToken("qrs-x", slotBase + 14_999).token === t1.token);
+  check("هامش السماح ≤ 2 ث: رمز الشريحة السابقة يُقبل في أول ثانيتين من الشريحة التالية (لا فشل لحظة التبديل)", qr.QR_GRACE_MS === 2_000 && qr.verifyToken("qrs-x", t1.token, slotBase + PERIOD + 500) && qr.verifyToken("qrs-x", t1.token, slotBase + PERIOD + 1_500) && qr.verifyToken("qrs-x", t1.token, slotBase + PERIOD + 2_000));
+  check("بعد الهامش (2.5 ث) أو بعد شريحتين يُرفض (منع تمرير الصورة لزميل غائب)", !qr.verifyToken("qrs-x", t1.token, slotBase + PERIOD + 2_500) && !qr.verifyToken("qrs-x", t1.token, slotBase + 2 * PERIOD + 100) && !qr.verifyToken("qrs-x", t1.token, now + 61_000));
+  check("رمز الشريحة التالية نفسها مقبول عند بدئها وأثناء الهامش", qr.verifyToken("qrs-x", t2.token, slotBase + PERIOD + 100) && !qr.verifyToken("qrs-x", t2.token, slotBase + 100));
   check("رمز جلسة أخرى مرفوض · رمز عشوائي مرفوض", !qr.verifyToken("qrs-y", t1.token, now) && !qr.verifyToken("qrs-x", "x".repeat(22), now) && !qr.verifyToken("qrs-x", 123, now));
 
   const noAuthStart = await call(sessionRoute.POST, "POST", "/api/attendance/session", { body: { action: "start", sectionId: mine.id } });
@@ -122,7 +127,7 @@ async function main(): Promise<void> {
   check("المدرس يفتح الجلسة ⇒ 201", started.status === 201 && started.json.session?.open === true, started.json);
   const sessionId: string = started.json.session.id;
   const live = await call(sessionRoute.GET, "GET", `/api/attendance/session?sectionId=${mine.id}`, { cookie: teacher });
-  check("GET يعيد رابط QR بصفحة الطالب ومدة 8 ث", live.status === 200 && typeof live.json.qr?.url === "string" && live.json.qr.url.includes("/student/attend?s=") && live.json.qr.periodMs === 15_000, live.json);
+  check("GET يعيد رابط QR بصفحة الطالب ومدة 15 ث", live.status === 200 && typeof live.json.qr?.url === "string" && live.json.qr.url.includes("/student/attend?s=") && live.json.qr.periodMs === 15_000, live.json);
   check("الرمز غير مخزَّن في قاعدة البيانات", !JSON.stringify(await storage.getDatabase()).includes(new URL(live.json.qr.url).searchParams.get("t")!));
   const token: string = new URL(live.json.qr.url).searchParams.get("t")!;
 
@@ -369,7 +374,7 @@ async function main(): Promise<void> {
   const validation = integrity.validateDatabase(dbD);
   check("سلامة القاعدة بعد كل ذلك: 0 أخطاء", validation.errors === 0, validation);
 
-  /* ───────────── 5) ترحيل المخطط 7 → 9 ───────────── */
+  /* ───────────── 5) ترحيل المخطط 7 → 10 ───────────── */
   section("5) ترحيل قاعدة قديمة (المخطط 7 مع livePulses)");
   const legacy: any = structuredClone(await storage.getDatabase());
   legacy.meta = { ...legacy.meta, schemaVersion: 7 };
@@ -377,7 +382,7 @@ async function main(): Promise<void> {
   delete legacy.attendanceSessions;
   delete legacy.teacherPlans;
   const migrated = storage.migrateStored(legacy) as any;
-  check("الترحيل يحذف livePulses ويضيف الجداول الجديدة", migrated && !("livePulses" in migrated) && Array.isArray(migrated.attendanceSessions) && Array.isArray(migrated.teacherPlans) && Array.isArray(migrated.confidentialMessages) && migrated.meta?.schemaVersion === 9, migrated?.meta);
+  check("الترحيل يحذف livePulses ويضيف الجداول الجديدة", migrated && !("livePulses" in migrated) && Array.isArray(migrated.attendanceSessions) && Array.isArray(migrated.teacherPlans) && Array.isArray(migrated.confidentialMessages) && migrated.meta?.schemaVersion === 11, migrated?.meta);
 
   const stray = ["/api/pulse"];
   for (const url of stray) {

@@ -61,12 +61,12 @@ async function main(): Promise<void> {
   const db1 = await storage.getDatabase();
   const store = storage.currentPgStore()!;
   check("الوضع postgres ودائم", storage.getStorageInfo().mode === "postgres" && storage.getStorageInfo().persistent);
-  check("استُورد ملف db.json القديم ورُحِّل إلى المخطط 10 بلا livePulses", db1.meta.schemaVersion === 10 && !("livePulses" in db1) && Array.isArray(db1.teacherPlans) && db1.students.length > 50, db1.meta);
+  check("استُورد ملف db.json القديم ورُحِّل إلى المخطط 11 بلا livePulses", db1.meta.schemaVersion === 11 && !("livePulses" in db1) && Array.isArray(db1.teacherPlans) && db1.students.length > 50, db1.meta);
   const counts = await client.raw.query<{ collection: string; n: number }>("SELECT collection, count(*)::int AS n FROM edumaster_records GROUP BY collection");
   check("لا صفوف لمجموعة livePulses في القاعدة", !counts.rows.some((row) => row.collection === "livePulses"));
   check("عدد صفوف الطلبة والمحاولات مطابق للكائن", counts.rows.find((row) => row.collection === "students")?.n === db1.students.length && counts.rows.find((row) => row.collection === "attempts")?.n === db1.attempts.length);
   const migrations = await client.raw.query<{ version: number }>("SELECT version FROM edumaster_migrations");
-  check("الترحيلات مسجّلة", migrations.rows.length === 3 && migrations.rows.map((row) => row.version).sort().join(",") === "1,2,3");
+  check("الترحيلات مسجّلة", migrations.rows.length === 4 && migrations.rows.map((row) => row.version).sort().join(",") === "1,2,3,4");
   const flags = await client.raw.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>("SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname IN ('edumaster_records','edumaster_state','edumaster_archive')");
   check("RLS مفعّل وFORCE على الجداول الثلاثة", flags.rows.length === 3 && flags.rows.every((row) => row.relrowsecurity && row.relforcerowsecurity), flags.rows);
   check("ملف SQL الجاهز للصق يطابق الترحيلات", fs.existsSync(path.join(process.cwd(), "db/postgres/001_init.sql")) && fs.readFileSync(path.join(process.cwd(), "db/postgres/001_init.sql"), "utf8") === fullSqlScript(), "شغّل npm run db:sql");

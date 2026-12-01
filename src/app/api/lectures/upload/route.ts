@@ -18,7 +18,8 @@ import { aiOverrideFromRequest, extractConceptsHybrid, extractPdfTextWithGemini 
 import { denyCourseWrite } from "@/lib/access";
 import { requireRole } from "@/lib/auth";
 import { DocumentError, MAX_UPLOAD_BYTES, extractDocument } from "@/lib/documents";
-import { oversizeMessage } from "@/lib/uploadLimits";
+import { LECTURE_UPLOAD_MAX_MB, oversizeMessage, uploadLimitBytes } from "@/lib/uploadLimits";
+import { UploadError, assembleUpload, discardUpload, parseUploadId } from "@/lib/uploads";
 import { errorMessage, fail, json, clientKey } from "@/lib/http";
 import { notifyCourseStudents } from "@/lib/messages";
 import { IngestError, commitIngest, cumulativePages, planIngest, type IngestFileInfo, type IngestSummary } from "@/lib/ingest";
@@ -55,8 +56,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!limit.allowed) return fail(429, `طلبات رفع كثيرة، حاول بعد ${limit.retryAfterSeconds} ثانية`);
 
   const declared = Number(request.headers.get("content-length") ?? "0");
+  /* الطلب المباشر (multipart) محدود بحدّ البيئة؛ الملفات الكبيرة (حتى 50MB) تصل مجزَّأة عبر /api/uploads ويُمرَّر هنا uploadId فقط. */
   if (declared > MAX_UPLOAD_BYTES + 512 * 1024) {
-    return fail(413, oversizeMessage(declared), { code: "too_large" });
+    return fail(413, oversizeMessage(declared), { code: "too_large", chunked: true, limitMb: LECTURE_UPLOAD_MAX_MB });
   }
 
   let form: FormData;
@@ -67,31 +69,52 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const file = form.get("file");
-  if (!(file instanceof File)) return fail(400, "الحقل file مطلوب (ملف PDF أو TXT أو MD)");
+  const uploadIdRaw = formString(form, "uploadId");
+  if (!(file instanceof File) && !uploadIdRaw) return fail(400, "الحقل file أو uploadId مطلوب (ملف PDF أو PPTX أو DOCX أو TXT أو MD)");
   const fields = parseBody({ courseId: formString(form, "courseId"), title: formString(form, "title"), chapter: formString(form, "chapter") }, uploadFields);
   if (!fields.ok) return fields.response;
   const courseId = fields.data.courseId;
   const forbidden = denyCourseWrite(guard, courseId);
   if (forbidden) return forbidden;
-  if (file.size > MAX_UPLOAD_BYTES) {
-    return fail(413, oversizeMessage(file.size), { code: "too_large" });
+  if (file instanceof File && file.size > MAX_UPLOAD_BYTES) {
+    return fail(413, oversizeMessage(file.size), { code: "too_large", chunked: true, limitMb: LECTURE_UPLOAD_MAX_MB });
   }
+
+  /* الرفع المجزَّأ: تُجمَّع الأجزاء (≤ 3MB للجزء) في بايتات واحدة بعد التحقق من الملكية والغرض والاكتمال. */
+  let source: { name: string; type: string; size: number; bytes: Uint8Array };
+  let chunkedUploadId: string | null = null;
+  if (uploadIdRaw) {
+    if (guard.principal.kind !== "user") return fail(403, "الرفع المجزَّأ لحسابات المستخدمين فقط");
+    try {
+      chunkedUploadId = parseUploadId(uploadIdRaw);
+      const assembled = await assembleUpload(chunkedUploadId, guard.principal.user.id, "lecture");
+      source = { name: assembled.meta.fileName, type: assembled.meta.mime, size: assembled.bytes.length, bytes: new Uint8Array(assembled.bytes.buffer, assembled.bytes.byteOffset, assembled.bytes.byteLength) };
+    } catch (error) {
+      if (error instanceof UploadError) return fail(error.status, error.message, { code: error.code, ...(error.details ? { info: error.details } : {}) });
+      throw error;
+    }
+  } else {
+    const direct = file as File;
+    source = { name: direct.name, type: direct.type, size: direct.size, bytes: new Uint8Array(await direct.arrayBuffer()) };
+  }
+  const maxBytes = chunkedUploadId ? uploadLimitBytes("lecture") : MAX_UPLOAD_BYTES;
 
   let lectureIdForCleanup: string | null = null;
   let stage: "extract" | "analyze" | "save" = "extract";
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = source.bytes;
     const override = aiOverrideFromRequest(request);
     const doc = sanitizePostgresValue(
-      await extractDocument(file.name || "lecture", bytes, file.type || undefined, {
+      await extractDocument(source.name || "lecture", bytes, source.type || undefined, {
         pdfFallback: (pdfBytes) => extractPdfTextWithGemini(pdfBytes, override),
+        maxBytes,
       }),
     );
     stage = "analyze";
 
     const info: IngestFileInfo = {
-      fileName: sanitizePostgresText(file.name || "").trim() || "lecture",
-      sizeBytes: file.size,
+      fileName: sanitizePostgresText(source.name || "").trim() || "lecture",
+      sizeBytes: source.size,
       title: formString(form, "title") || null,
       chapter: formString(form, "chapter") || null,
     };
@@ -146,6 +169,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
 
     if (!summary) return fail(500, "فشل غير متوقع أثناء الحفظ");
+    if (chunkedUploadId) await discardUpload(chunkedUploadId);
     const done: IngestSummary = summary;
     return json(
       {
@@ -156,7 +180,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         questionCount: done.questionCount,
         chunkCount: done.chunkCount,
         engine: done.lecture.analysis?.engine ?? result.engine,
-        warnings: done.warnings,
+        warnings: storedOriginal ? done.warnings : [...done.warnings, "تعذّر حفظ الملف الأصلي؛ سيُعرض النص المستخرج للطلبة بدل الصفحات الأصلية. أعد رفع الملف لاحقاً لإظهار الأصل."],
+        originalStored: storedOriginal,
         scopeNote: "المحاضرة مرفوعة لكن نطاقها غير معتمد بعد: اعتمد نطاق الصفحات ليظهر محتواها للطلبة.",
       },
       201,

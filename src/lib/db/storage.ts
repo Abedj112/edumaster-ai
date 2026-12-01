@@ -199,6 +199,7 @@ export function isDatabaseShape(value: unknown): value is EduMasterDatabase {
   if (!Array.isArray(candidate.polls)) return false;
   if (!Array.isArray(candidate.attendanceSessions) || !Array.isArray(candidate.teacherPlans)) return false;
   if (!Array.isArray(candidate.confidentialMessages)) return false;
+  if (!Array.isArray(candidate.assignments) || !Array.isArray(candidate.assignmentSubmissions)) return false;
   const qa = candidate.qa as Record<string, unknown> | undefined;
   return Boolean(qa && Array.isArray(qa.departments) && Array.isArray(qa.colleges));
 }
@@ -229,7 +230,7 @@ function hasCoreShape(value: unknown): value is Record<string, unknown> & { meta
 export function migrateStored(value: unknown): EduMasterDatabase | null {
   if (!hasCoreShape(value)) return null;
   let version = value.meta.schemaVersion;
-  if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9) return null;
+  if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10) return null;
   const migrated = { ...value } as Record<string, unknown>;
   migrated.meta = { ...value.meta };
 
@@ -287,6 +288,14 @@ export function migrateStored(value: unknown): EduMasterDatabase | null {
       const studentName = typeof rest.studentName === "string" && rest.studentName.trim() ? rest.studentName : LEGACY_ANONYMOUS_NAME;
       return { ...rest, studentId: typeof rest.studentId === "string" ? rest.studentId : null, studentName, studentNumber: typeof rest.studentNumber === "string" ? rest.studentNumber : null };
     });
+    version = 10;
+  }
+  if (version === 10) {
+    /* المخطط 11: الواجبات وتسليماتها (مصفوفتان فارغتان؛ لا تتغير بيانات أخرى). */
+    if (!Array.isArray(migrated.confidentialMessages)) return null;
+    if (!Array.isArray(migrated.assignments)) migrated.assignments = [];
+    if (!Array.isArray(migrated.assignmentSubmissions)) migrated.assignmentSubmissions = [];
+    version = 11;
   }
   const result = migrated as unknown as EduMasterDatabase;
   result.meta = { ...result.meta, schemaVersion: SCHEMA_VERSION, appVersion: APP_VERSION };
@@ -442,6 +451,17 @@ export interface UpdateOptions {
   removableAnonQuestionIds?: Set<string>;
   /** معرّفات الرسائل السرية المصرَّح بحذفها نهائياً (حذف رئيس القسم لوارده): تُؤرشَف قبل الحذف وتتجاوز الحارس وحدها. */
   removableConfidentialIds?: Set<string>;
+  /**
+   * نسخ أرشيفية عامة تُكتب قبل الحفظ (يملؤها `mutator` نفسه؛ المفتاح يمنع التكرار عند إعادة التنفيذ بعد تعارض كتابة):
+   * مثل بيانات الواجب وتسليماته الوصفية قبل حذفه نهائياً. إن فشلت الأرشفة لا يُحفظ التعديل.
+   */
+  archivePayloads?: Map<string, ArchivePayload>;
+}
+
+export interface ArchivePayload {
+  kind: string;
+  reason: string;
+  data: unknown;
 }
 
 export function updateDatabase(
@@ -471,12 +491,14 @@ export function updateDatabase(
       const purgedAnon = current.anonQuestions.filter((item) => removableAnon.has(item.id) && !result.anonQuestions.some((kept) => kept.id === item.id));
       const purgedConfidential = current.confidentialMessages.filter((item) => removableConfidential.has(item.id) && !result.confidentialMessages.some((kept) => kept.id === item.id));
       const clearedIds = options.archiveTeacherClearedIds ?? new Set<string>();
+      const genericArchives = [...(options.archivePayloads?.entries() ?? [])];
       const teacherCleared = current.messages.filter((message) => clearedIds.has(message.id));
       try {
         if (purged.length > 0) await archiveRemovedNotifications(purged);
         if (teacherCleared.length > 0) await archiveTeacherClearedNotifications(teacherCleared);
         if (purgedAnon.length > 0) await archiveDeletedRecords("anon-question-delete", "teacher-deleted-anon-questions", "anonQuestions", purgedAnon, "deleted-anon-questions");
         if (purgedConfidential.length > 0) await archiveDeletedRecords("confidential-delete", "dept-head-deleted-confidential-messages", "confidentialMessages", purgedConfidential, "deleted-confidential-messages");
+        for (const [key, payload] of genericArchives) await archiveGeneric(key, payload);
         await persist(result, current, purged.length + purgedAnon.length + purgedConfidential.length > 0 ? { allowPurge: true } : {});
       } catch (error) {
         /* نسخة أخرى كتبت قبلنا (PostgreSQL متعدد النسخ): أعد قراءة الأحدث ثم أعد تنفيذ التعديل عليها. */
@@ -507,6 +529,8 @@ export function replaceDatabase(input: unknown): Promise<EduMasterDatabase> {
             polls: current.polls,
             attendanceSessions: current.attendanceSessions,
             teacherPlans: current.teacherPlans,
+            assignments: current.assignments,
+            assignmentSubmissions: current.assignmentSubmissions,
             ...(input as Record<string, unknown>),
             users: current.users,
             classroomLinks: current.classroomLinks,
@@ -571,6 +595,21 @@ async function archiveDeletedRecords(kind: string, reason: string, field: "anonQ
   await fs.mkdir(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   await fs.writeFile(path.join(dir, `${filePrefix}-${stamp}-${records[0]?.id ?? "x"}.json`), JSON.stringify(payload, null, 2), { encoding: "utf8", flag: "wx" });
+}
+
+/** نسخة أرشيفية عامة (واجب محذوف مثلاً): سجل في edumaster_archive أو ملف في message-archive/ (وضع الذاكرة لا يحفظ شيئاً). */
+async function archiveGeneric(key: string, entry: ArchivePayload): Promise<void> {
+  const payload = { archivedAt: new Date().toISOString(), reason: entry.reason, data: entry.data };
+  if (state.mode === "postgres") {
+    await (await getPgStore()).archive(entry.kind, payload);
+    return;
+  }
+  if (state.mode !== "file") return;
+  const dir = path.join(getDataDir(), "message-archive");
+  await fs.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const safeKey = key.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80);
+  await fs.writeFile(path.join(dir, `${entry.kind}-${stamp}-${safeKey}.json`), JSON.stringify(payload, null, 2), { encoding: "utf8", flag: "wx" });
 }
 
 /** نسخة أرشيفية من وارد المدرس الذي أخفاه من مركز الإشعارات (قبل الإخفاء): الأصل يبقى في السجل المختوم أيضاً. */

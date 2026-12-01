@@ -23,7 +23,7 @@
     "verify:auth": "tsx scripts/verify-auth.ts",
     "user:create": "tsx scripts/create-user.ts",
     "verify:qa": "tsx scripts/verify-qa.ts",
-    "verify:all": "npm run typecheck && npm run verify:seed && npm run verify:rag && npm run verify:auth && npm run verify:groups && npm run verify:live && npm run verify:qa && npm run verify:features && npm run verify:polls && npm run verify:security && npm run verify:cycle && npm run verify:empty && npm run verify:v3 && npm run verify:roles && npm run verify:validation && npm run verify:pdf && npm run verify:sanitize && npm run verify:original && npm run verify:viewer && npm run verify:delete && npm run verify:notifications && npm run verify:navigation && npm run verify:study && npm run verify:online && npm run verify:pg && npm run verify:v3:pg && npm run verify:online:pg",
+    "verify:all": "npm run typecheck && npm run verify:seed && npm run verify:rag && npm run verify:auth && npm run verify:groups && npm run verify:live && npm run verify:qa && npm run verify:features && npm run verify:polls && npm run verify:security && npm run verify:cycle && npm run verify:empty && npm run verify:v3 && npm run verify:roles && npm run verify:validation && npm run verify:pdf && npm run verify:sanitize && npm run verify:original && npm run verify:viewer && npm run verify:delete && npm run verify:notifications && npm run verify:navigation && npm run verify:assignments && npm run verify:study && npm run verify:online && npm run verify:pg && npm run verify:v3:pg && npm run verify:online:pg",
     "verify:groups": "tsx scripts/verify-groups.ts",
     "rename:assistant": "node scripts/rename-assistant.mjs",
     "verify:live": "tsx scripts/verify-live.ts",
@@ -48,7 +48,8 @@
     "verify:delete": "tsx scripts/verify-lecture-delete.ts",
     "verify:notifications": "tsx scripts/verify-notifications.ts",
     "verify:navigation": "tsx scripts/verify-navigation.ts",
-    "verify:study": "tsx scripts/verify-study.ts"
+    "verify:study": "tsx scripts/verify-study.ts",
+    "verify:assignments": "tsx scripts/verify-assignments.ts && tsx scripts/verify-assignments.ts --fs"
   },
   "dependencies": {
     "@fontsource-variable/cairo": "^5.3.0",

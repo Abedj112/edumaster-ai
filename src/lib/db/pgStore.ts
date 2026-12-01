@@ -316,6 +316,76 @@ export class PgStore {
     await this.client.transaction((tx) => tx.query("DELETE FROM edumaster_lecture_files WHERE lecture_id = $1", [lectureId]));
   }
 
+  /* ───── الرفع المجزَّأ (أجزاء مؤقتة) وملفات الواجبات (BYTEA) ───── */
+
+  async putUploadChunk(chunk: { uploadId: string; index: number; userId: string; purpose: string; fileName: string; mime: string; totalSize: number; chunkCount: number; bytes: Uint8Array }): Promise<void> {
+    await this.ensureSchema();
+    const data = Buffer.from(chunk.bytes.buffer, chunk.bytes.byteOffset, chunk.bytes.byteLength);
+    await this.client.transaction(async (tx) => {
+      await tx.query("DELETE FROM edumaster_upload_chunks WHERE created_at < now() - interval '6 hours'");
+      await tx.query(
+        "INSERT INTO edumaster_upload_chunks (upload_id, idx, user_id, purpose, file_name, mime, total_size, chunk_count, data) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (upload_id, idx) DO UPDATE SET user_id = EXCLUDED.user_id, purpose = EXCLUDED.purpose, file_name = EXCLUDED.file_name, mime = EXCLUDED.mime, total_size = EXCLUDED.total_size, chunk_count = EXCLUDED.chunk_count, data = EXCLUDED.data, created_at = now()",
+        [chunk.uploadId, chunk.index, chunk.userId, chunk.purpose, chunk.fileName, chunk.mime, chunk.totalSize, chunk.chunkCount, data],
+      );
+    });
+  }
+
+  /** بيانات الأجزاء الوصفية (بلا بايتات) مرتَّبة بالفهرس. */
+  async listUploadChunks(uploadId: string): Promise<Array<{ index: number; userId: string; purpose: string; fileName: string; mime: string; totalSize: number; chunkCount: number; size: number }>> {
+    await this.ensureSchema();
+    const result = await this.client.transaction(
+      (tx) =>
+        tx.query<{ idx: number; user_id: string; purpose: string; file_name: string; mime: string; total_size: string | number; chunk_count: number; size: number }>(
+          "SELECT idx, user_id, purpose, file_name, mime, total_size, chunk_count, octet_length(data) AS size FROM edumaster_upload_chunks WHERE upload_id = $1 ORDER BY idx",
+          [uploadId],
+        ),
+      { readOnly: true },
+    );
+    return result.rows.map((row) => ({ index: Number(row.idx), userId: row.user_id, purpose: row.purpose, fileName: row.file_name, mime: row.mime, totalSize: Number(row.total_size), chunkCount: Number(row.chunk_count), size: Number(row.size) }));
+  }
+
+  /** بايتات الأجزاء مرتَّبة (تُجمَّع في المستدعي). */
+  async readUploadChunks(uploadId: string): Promise<Buffer[]> {
+    await this.ensureSchema();
+    const result = await this.client.transaction((tx) => tx.query<{ data: Uint8Array }>("SELECT data FROM edumaster_upload_chunks WHERE upload_id = $1 ORDER BY idx", [uploadId]), { readOnly: true });
+    return result.rows.map((row) => Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength));
+  }
+
+  async deleteUploadChunks(uploadId: string): Promise<void> {
+    await this.ensureSchema();
+    await this.client.transaction((tx) => tx.query("DELETE FROM edumaster_upload_chunks WHERE upload_id = $1", [uploadId]));
+  }
+
+  async putAssignmentFile(fileId: string, assignmentId: string, mime: string, bytes: Uint8Array): Promise<void> {
+    await this.ensureSchema();
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    await this.client.transaction((tx) =>
+      tx.query(
+        "INSERT INTO edumaster_assignment_files (file_id, assignment_id, mime, size_bytes, data) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (file_id) DO UPDATE SET assignment_id = EXCLUDED.assignment_id, mime = EXCLUDED.mime, size_bytes = EXCLUDED.size_bytes, data = EXCLUDED.data, created_at = now()",
+        [fileId, assignmentId, mime, data.length, data],
+      ),
+    );
+  }
+
+  async getAssignmentFile(fileId: string): Promise<{ mime: string; bytes: Buffer } | null> {
+    await this.ensureSchema();
+    const result = await this.client.transaction((tx) => tx.query<{ mime: string; data: Uint8Array }>("SELECT mime, data FROM edumaster_assignment_files WHERE file_id = $1", [fileId]), { readOnly: true });
+    const row = result.rows[0];
+    if (!row) return null;
+    return { mime: row.mime, bytes: Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength) };
+  }
+
+  async deleteAssignmentFile(fileId: string): Promise<void> {
+    await this.ensureSchema();
+    await this.client.transaction((tx) => tx.query("DELETE FROM edumaster_assignment_files WHERE file_id = $1", [fileId]));
+  }
+
+  /** يحذف كل ملفات واجب (للحذف النهائي). */
+  async deleteAssignmentFiles(assignmentId: string): Promise<void> {
+    await this.ensureSchema();
+    await this.client.transaction((tx) => tx.query("DELETE FROM edumaster_assignment_files WHERE assignment_id = $1", [assignmentId]));
+  }
+
   /** يحفظ نسخة أرشيف دائمة (مثلاً سجل الرسائل قبل إعادة التهيئة). */
   async archive(kind: string, data: unknown): Promise<void> {
     await this.ensureSchema();

@@ -75,7 +75,7 @@ async function main(): Promise<void> {
 
   section("① ترحيل 3: جدول الملفات الأصلية");
   const migrations = await client.raw.query<{ version: number }>("SELECT version FROM edumaster_migrations ORDER BY version");
-  check("الترحيلات 1 و2 و3 مسجّلة", migrations.rows.map((row) => row.version).join(",") === "1,2,3" && MIGRATIONS.length === 3, migrations.rows);
+  check("الترحيلات 1 و2 و3 و4 مسجّلة", migrations.rows.map((row) => row.version).join(",") === "1,2,3,4" && MIGRATIONS.length === 4, migrations.rows);
   const columns = await client.raw.query<{ column_name: string; data_type: string }>("SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'edumaster_lecture_files' ORDER BY ordinal_position");
   check("الأعمدة: lecture_id وmime وsize_bytes وdata من نوع bytea", columns.rows.map((row) => `${row.column_name}:${row.data_type}`).join(",") === "lecture_id:text,mime:text,size_bytes:integer,data:bytea,created_at:timestamp with time zone", columns.rows);
   const flags = await client.raw.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'edumaster_lecture_files'");

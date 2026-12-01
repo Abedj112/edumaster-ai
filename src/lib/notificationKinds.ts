@@ -11,6 +11,7 @@ export const KIND_LABELS: Record<NotificationKind, string> = {
   absence: "غياب",
   message: "رسالة",
   online_lecture: "محاضرة إلكترونية",
+  assignment: "واجب",
 };
 
 export const KIND_TONES: Record<NotificationKind, Tone> = {
@@ -22,4 +23,5 @@ export const KIND_TONES: Record<NotificationKind, Tone> = {
   absence: "rose",
   message: "emerald",
   online_lecture: "rose",
+  assignment: "amber",
 };

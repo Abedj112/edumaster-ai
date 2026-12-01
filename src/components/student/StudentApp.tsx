@@ -34,6 +34,7 @@ const AnonAskBox = dynamic(() => import("@/components/student/AnonAskBox"), { lo
 const LiveQuizStudent = dynamic(() => import("@/components/student/LiveQuizStudent"), { loading: PanelLoading });
 const NourSessionPanel = dynamic(() => import("@/components/student/NourSessionPanel"), { loading: PanelLoading });
 const PollsStudent = dynamic(() => import("@/components/student/PollsStudent"), { loading: PanelLoading });
+const AssignmentsStudent = dynamic(() => import("@/components/student/AssignmentsStudent"), { loading: PanelLoading });
 const RemedialPanel = dynamic(() => import("@/components/student/RemedialPanel"), { loading: PanelLoading });
 const StudentMessages = dynamic(() => import("@/components/student/StudentMessages"), { loading: PanelLoading });
 const LibraryPanel = dynamic(() => import("@/components/viewer/LibraryPanel"), { loading: PanelLoading });
@@ -316,6 +317,8 @@ function StudentWorkspace({
       {tab === "quiz" ? <LiveQuizStudent quizzes={quizzes} /> : null}
 
       {tab === "polls" ? <PollsStudent polls={polls} /> : null}
+
+      {tab === "assignments" ? <AssignmentsStudent groupId={groupId} /> : null}
 
       {overview && tab === "library" ? (
         course ? (

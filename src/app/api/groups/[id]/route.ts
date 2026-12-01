@@ -23,7 +23,9 @@ import { buildGroupMembers, buildGroupViews } from "@/lib/groupViews";
 import { fail, isRecord, json, readJsonBody } from "@/lib/http";
 import { notifyStudents } from "@/lib/messages";
 import { ApiError, errorResponse, guardedUpdate } from "@/lib/mutate";
-import { getDatabase } from "@/lib/db/storage";
+import { deleteAssignmentFiles } from "@/lib/assignmentFiles";
+import { archiveSnapshot } from "@/lib/assignments";
+import { getDatabase, type ArchivePayload } from "@/lib/db/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -74,7 +76,17 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   const actorId = guard.principal.kind === "user" ? guard.principal.user.id : null;
   if (action === "delete") {
     try {
-      const { value } = await guardedUpdate((draft) => deleteSection(draft, teacherId, id, (body.value as Record<string, unknown>).confirm));
+      const archives = new Map<string, ArchivePayload>();
+      const { value } = await guardedUpdate(
+        (draft) => {
+          const result = deleteSection(draft, teacherId, id, (body.value as Record<string, unknown>).confirm);
+          /* بيانات الواجبات الوصفية تُؤرشَف قبل الحذف النهائي؛ بايتات الملفات تُحذف بعد نجاح الحفظ. */
+          for (const removed of result.removedAssignments) archives.set(`assignment-${removed.assignment.id}`, { kind: "assignment-delete", reason: "group-deleted", data: archiveSnapshot(removed) });
+          return result;
+        },
+        { archivePayloads: archives },
+      );
+      await deleteAssignmentFiles(value.fileIds);
       return json({ ok: true, deleted: true, name: value.name });
     } catch (error) {
       return errorResponse(error, "تعذّر حذف المجموعة");

@@ -24,7 +24,8 @@ export type NavIcon =
   | "plans"
   | "study"
   | "online"
-  | "confidential";
+  | "confidential"
+  | "assignments";
 
 export interface NavItem {
   /** مسار الصفحة بلا معاملات. */
@@ -45,10 +46,13 @@ export interface NavGroup {
 /** معامل الرابط الذي يحدد مجموعة المساحة الحالية (g=<sectionId>): غيابه ⇒ مركز المجموعات بلا شريط جانبي. */
 export const GROUP_PARAM = "g";
 
-export const TEACHER_TABS = ["online", "groups", "library", "questions", "polls", "ask", "quiz", "attendance", "students", "plans", "messages", "confidential"] as const;
+export const TEACHER_TABS = ["online", "groups", "library", "questions", "polls", "ask", "quiz", "attendance", "students", "plans", "messages", "confidential", "assignments"] as const;
 export type TeacherTab = (typeof TEACHER_TABS)[number];
-export const STUDENT_TABS = ["home", "online", "library", "polls", "plans", "quiz", "ask", "confidential", "messages"] as const;
+export const STUDENT_TABS = ["home", "online", "library", "assignments", "polls", "plans", "quiz", "ask", "confidential", "messages"] as const;
 export type StudentTab = (typeof STUDENT_TABS)[number];
+
+/** تبويب الواجبات (للمدرس والطالب). */
+export const ASSIGNMENTS_LABEL = "الواجبات";
 
 /** تسمية القسم الموحّد: المحاضرات والمواد + رفع المحاضرات + تحديد النطاق المعتمد. */
 export const SOURCES_LABEL = "المصادر التعليمية";
@@ -66,6 +70,7 @@ export function navFor(role: UserRole): NavGroup[] {
           { path: "/student", tab: "home", label: "دراستي", icon: "study" },
           { path: "/student", tab: "online", label: "المحاضرة الإلكترونية", icon: "online" },
           { path: "/student", tab: "library", label: SOURCES_LABEL, icon: "library" },
+          { path: "/student", tab: "assignments", label: ASSIGNMENTS_LABEL, icon: "assignments" },
           { path: "/student", tab: "polls", label: "الاستطلاعات", icon: "polls" },
           { path: "/student", tab: "quiz", label: "كويز المحاضرة", icon: "quiz" },
           { path: "/student", tab: "ask", label: "سؤال مجهول للمدرس في المحاضرة", icon: "ask" },
@@ -99,6 +104,7 @@ export function navFor(role: UserRole): NavGroup[] {
       heading: "المحتوى والمتابعة",
       items: [
         { path: "/teacher", tab: "questions", label: "بنك الأسئلة", icon: "questions" },
+        ...(instructor ? ([{ path: "/teacher", tab: "assignments", label: ASSIGNMENTS_LABEL, icon: "assignments" }] as NavItem[]) : []),
         { path: "/teacher", tab: "students", label: "تقدم الطلبة", icon: "students" },
         ...(instructor ? ([{ path: "/teacher", tab: "plans", label: "خطط علاجية مقترحة", icon: "plans" }] as NavItem[]) : []),
         ...(instructor ? ([{ path: "/teacher", tab: "messages", label: "سجل الرسائل", icon: "messages" }] as NavItem[]) : []),

@@ -47,6 +47,8 @@ export type PdfFallback = (bytes: Uint8Array) => Promise<PdfFallbackResult | nul
 
 export interface ExtractOptions {
   pdfFallback?: PdfFallback;
+  /** حدّ بايتات مخصَّص (الرفع المجزَّأ يسمح بـ 50MB)؛ الافتراضي MAX_UPLOAD_BYTES للرفع المباشر. */
+  maxBytes?: number;
 }
 
 export type DocumentErrorCode = "password" | "corrupt" | "pages" | "scanned" | "engine" | "size" | "format" | "empty";
@@ -615,7 +617,8 @@ export async function extractDocument(
   options: ExtractOptions = {},
 ): Promise<ExtractedDocument> {
   if (bytes.length === 0) throw new DocumentError("الملف فارغ", 422, "empty");
-  if (bytes.length > MAX_UPLOAD_BYTES) throw new DocumentError(oversizeMessage(bytes.length), 413, "size");
+  const limitBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
+  if (bytes.length > limitBytes) throw new DocumentError(oversizeMessage(bytes.length, Math.floor(limitBytes / (1024 * 1024))), 413, "size");
   const format = detectFormat(fileName, mime, bytes);
   if (format === "pdf") return extractPdf(bytes, options);
   if (format === "pptx") return extractPptx(bytes);

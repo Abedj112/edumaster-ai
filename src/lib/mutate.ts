@@ -27,7 +27,7 @@ export async function guardedUpdate<T>(
   options: { recomputeQa?: boolean } & UpdateOptions = {},
 ): Promise<{ value: T; revision: number }> {
   let value: T | undefined;
-  const { recomputeQa, removableNotificationIds, archiveTeacherClearedIds, removableAnonQuestionIds, removableConfidentialIds } = options;
+  const { recomputeQa, removableNotificationIds, archiveTeacherClearedIds, removableAnonQuestionIds, removableConfidentialIds, archivePayloads } = options;
   const saved = await updateDatabase((draft) => {
     const baseline = validateDatabase(draft).errors;
     value = mutator(draft);
@@ -38,7 +38,7 @@ export async function guardedUpdate<T>(
         errors: report.issues.filter((issue) => issue.severity === "error").slice(0, 15),
       });
     }
-  }, { removableNotificationIds, archiveTeacherClearedIds, removableAnonQuestionIds, removableConfidentialIds });
+  }, { removableNotificationIds, archiveTeacherClearedIds, removableAnonQuestionIds, removableConfidentialIds, archivePayloads });
   return { value: value as T, revision: saved.meta.revision };
 }
 

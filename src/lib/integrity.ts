@@ -442,6 +442,34 @@ export function validateDatabase(db: EduMasterDatabase, now: Date = new Date()):
   const openBySection = new Map<ID, number>();
   for (const poll of db.polls) if (poll.status === "open") openBySection.set(poll.sectionId, (openBySection.get(poll.sectionId) ?? 0) + 1);
   for (const [sectionId, count] of openBySection) if (count > 1) c.error("polls", null, `أكثر من استطلاع مفتوح في الشعبة ${sectionId}`);
+  /* ───── الواجبات وتسليماتها ───── */
+  checkUnique(c, "assignments", db.assignments);
+  checkUnique(c, "assignmentSubmissions", db.assignmentSubmissions);
+  const assignmentById = new Map(db.assignments.map((item) => [item.id, item] as const));
+  for (const assignment of db.assignments) {
+    const section = sectionById.get(assignment.sectionId);
+    if (!section) c.error("assignments", assignment.id, `شعبة غير موجودة: ${assignment.sectionId}`);
+    else {
+      if (section.teacherId !== assignment.teacherId) c.error("assignments", assignment.id, "مدرس الواجب لا يطابق مدرس الشعبة");
+      if (section.courseId !== assignment.courseId) c.error("assignments", assignment.id, "مساق الواجب لا يطابق مساق الشعبة");
+    }
+    if (!(assignment.maxGrade > 0)) c.error("assignments", assignment.id, "الدرجة العظمى يجب أن تكون موجبة");
+    if (assignment.status !== "open" && assignment.status !== "closed") c.error("assignments", assignment.id, `حالة غير معروفة: ${String(assignment.status)}`);
+  }
+  const submissionKeys = new Set<string>();
+  for (const submission of db.assignmentSubmissions) {
+    const assignment = assignmentById.get(submission.assignmentId);
+    if (!assignment) {
+      c.error("assignmentSubmissions", submission.id, `واجب غير موجود: ${submission.assignmentId}`);
+      continue;
+    }
+    if (assignment.sectionId !== submission.sectionId) c.error("assignmentSubmissions", submission.id, "شعبة التسليم لا تطابق شعبة الواجب");
+    if (!studentIds.has(submission.studentId)) c.error("assignmentSubmissions", submission.id, `طالب غير موجود: ${submission.studentId}`);
+    const key = `${submission.assignmentId}:${submission.studentId}`;
+    if (submissionKeys.has(key)) c.error("assignmentSubmissions", submission.id, `تسليمان لنفس الطالب في الواجب ${submission.assignmentId}`);
+    submissionKeys.add(key);
+    if (submission.grade !== null && (submission.grade < 0 || submission.grade > assignment.maxGrade)) c.error("assignmentSubmissions", submission.id, "الدرجة خارج النطاق");
+  }
   /* ───── الكويز المباشر والحضور ───── */
   checkUnique(c, "liveQuizzes", db.liveQuizzes);
   const liveBySection = new Map<ID, number>();

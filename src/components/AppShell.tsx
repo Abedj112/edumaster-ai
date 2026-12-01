@@ -17,6 +17,7 @@ import {
   BrainCircuit,
   CalendarCheck,
   ClipboardCheck,
+  NotebookPen,
   LayoutDashboard,
   LogOut,
   Mail,
@@ -51,7 +52,9 @@ import { useSession } from "@/components/session/SessionProvider";
 import { useToast } from "@/components/ui";
 import { resetGroups } from "@/components/useGroups";
 import { ROLE_HOME } from "@/lib/demoAccounts";
+import { getAssignmentBadge, subscribeAssignmentBadge } from "@/lib/assignmentBadgeStore";
 import { getUnread, setUnread, subscribeUnread } from "@/lib/unreadStore";
+import { useAssignmentBadge } from "@/components/useAssignmentBadge";
 import { isExamActive } from "@/lib/examGuard";
 import { GROUP_PARAM, defaultTabFor, hrefForItem, isHubView, isNavActive, navFor, type NavGroup, type NavIcon, type NavItem } from "@/lib/navigation";
 import { isTeacherRole } from "@/lib/roles";
@@ -75,6 +78,7 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   study: BookOpen,
   online: Video,
   confidential: LockKeyhole,
+  assignments: NotebookPen,
 };
 
 const ROLE_CHIP: Record<string, string> = {
@@ -87,6 +91,11 @@ const ROLE_CHIP: Record<string, string> = {
 /** عدد الرسائل غير المقروءة (للشارة على «الرسائل» وعنوان التبويب). */
 function useUnread(): number {
   return useSyncExternalStore(subscribeUnread, getUnread, () => 0);
+}
+
+/** عدّاد شارة «الواجبات» (المفتوحة للمدرس، غير المسلَّمة للطالب). */
+function useAssignmentCount(): number {
+  return useSyncExternalStore(subscribeAssignmentBadge, getAssignmentBadge, () => 0);
 }
 
 const STORAGE_KEY = "edumaster.sidebar.collapsed";
@@ -107,6 +116,7 @@ function useMedia(query: string): boolean {
 
 function NavLinks({ groups, collapsed, active, hrefOf, onNavigate }: { groups: NavGroup[]; collapsed: boolean; active: (item: NavItem) => boolean; hrefOf: (item: NavItem) => string; onNavigate: () => void }) {
   const unread = useUnread();
+  const assignmentCount = useAssignmentCount();
   return (
     <div className="space-y-4">
       {groups.map((group, index) => (
@@ -137,6 +147,7 @@ function NavLinks({ groups, collapsed, active, hrefOf, onNavigate }: { groups: N
                     <span className={`relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset transition ${isActive ? "bg-gradient-to-br from-brand-400 to-brand-700 text-white ring-white/30 shadow-md" : "bg-white/10 text-brand-100 ring-white/15 group-hover:bg-white/15"}`} aria-hidden>
                       <Icon className="h-[19px] w-[19px]" strokeWidth={1.9} />
                       {item.icon === "messages" && unread > 0 ? <span className="absolute -end-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-coral-500 px-1 text-[10px] font-extrabold text-white ring-2 ring-brand-900">{unread > 9 ? "9+" : unread}</span> : null}
+                      {item.icon === "assignments" && assignmentCount > 0 ? <span className="absolute -end-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sun-400 px-1 text-[10px] font-extrabold text-brand-950 ring-2 ring-brand-900" data-testid="assignments-badge" aria-label={`${assignmentCount} واجب`}>{assignmentCount > 9 ? "9+" : assignmentCount}</span> : null}
                     </span>
                     <span className={collapsed ? "sr-only" : "truncate"}>{item.label}</span>
                   </Link>
@@ -220,6 +231,7 @@ function ShellInner({ children }: { children: ReactNode }) {
     setUnread(0);
   }, [userId]);
   const currentTab = params.get("tab");
+  useAssignmentBadge(params.get(GROUP_PARAM));
   useEffect(() => {
     if (currentTab === "messages") setUnread(0);
   }, [currentTab, pathname]);

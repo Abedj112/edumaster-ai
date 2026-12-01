@@ -1165,7 +1165,7 @@ export interface TeacherPlan {
 /* ════════════════════ التنبيهات والتكامل (المرحلة 6) ════════════════════ */
 
 /** أنواع الإشعارات الموجَّهة للطالب: العلاجي القديم + إشعارات أنشطة المدرس + الغياب + الرسائل الشخصية. */
-export const NOTIFICATION_KINDS = ["remedial_alert", "lecture_update", "quiz_launched", "poll_launched", "group_update", "absence", "message", "online_lecture"] as const;
+export const NOTIFICATION_KINDS = ["remedial_alert", "lecture_update", "quiz_launched", "poll_launched", "group_update", "absence", "message", "online_lecture", "assignment"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /** إشعار موجَّه لطالب (علاجي من المدرس/الجودة، أو تحديث مساق، أو غياب، أو رسالة شخصية) يظهر في لوحة الطالب. */
@@ -1302,7 +1302,61 @@ export interface EduMasterDatabase {
   teacherPlans: TeacherPlan[];
   /** رسائل الطلبة السرية إلى رئيس القسم فقط (المخطط 9)، معرَّفة بالاسم؛ ورسائل المخطط 9 المجهولة بقيت بالاسم العام القديم (المخطط 10). */
   confidentialMessages: ConfidentialMessage[];
+  /** الواجبات التي ينشئها المدرس لمجموعته (المخطط 11). */
+  assignments: Assignment[];
+  /** تسليمات الطلبة للواجبات (المخطط 11)؛ بايتات الملفات في جدول مستقل لا في القاعدة JSON. */
+  assignmentSubmissions: AssignmentSubmission[];
   qa: QualityAssuranceData;
+}
+
+/* ════════════════════ الواجبات (المخطط 11) ════════════════════ */
+
+/** ملف مرفق (مرجع المدرس أو تسليم الطالب): البايتات تُحفظ خارج السجل (BYTEA أو قرص)، والسجل يحمل بياناته الوصفية فقط. */
+export interface AssignmentFileRef {
+  /** معرّف الملف في مخزن الملفات. */
+  fileId: ID;
+  name: string;
+  mime: string;
+  sizeBytes: number;
+}
+
+/** واجب ينشئه مدرس المجموعة؛ يظهر لطلبتها فقط. */
+export interface Assignment {
+  id: ID;
+  sectionId: ID;
+  courseId: ID;
+  teacherId: ID;
+  title: string;
+  /** التعليمات (اختيارية؛ نص عادي). */
+  description: string;
+  /** الموعد النهائي (اختياري). null = بلا موعد. */
+  dueAt: ISODateString | null;
+  maxGrade: number;
+  /** ملف مرجعي من الدكتور (اختياري). */
+  attachment: AssignmentFileRef | null;
+  /** open: يقبل التسليم · closed: أغلقه المدرس. */
+  status: "open" | "closed";
+  createdAt: ISODateString;
+  closedAt: ISODateString | null;
+}
+
+/** تسليم طالب لواجب (تسليم واحد لكل طالب؛ يستبدل الطالب ملفه ما دام الواجب مفتوحاً وغير مقيَّم). */
+export interface AssignmentSubmission {
+  id: ID;
+  assignmentId: ID;
+  /** مكرَّر من الواجب لتمكين فهارس/سياسات الوصول على مستوى المجموعة. */
+  sectionId: ID;
+  studentId: ID;
+  file: AssignmentFileRef | null;
+  note: string;
+  submittedAt: ISODateString;
+  /** يبقى تاريخ التسليم الأول؛ يتغيّر هذا عند الاستبدال. */
+  updatedAt: ISODateString;
+  /** سُلّم بعد الموعد النهائي (يُحتسب وقت التسليم/الاستبدال ولا يتغير بعد ذلك). */
+  late: boolean;
+  grade: number | null;
+  feedback: string;
+  gradedAt: ISODateString | null;
 }
 
 /* ════════════════════ الرسائل السرية إلى رئيس القسم (المخطط 9) ════════════════════ */

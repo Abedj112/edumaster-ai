@@ -497,6 +497,20 @@ async function main(): Promise<void> {
   const freshQ = await call(anonRoute.POST, "POST", "/api/anon-questions", { cookie: layan, body: { sectionId: g.id, text: "سؤال جديد بعد حذف كل الأسئلة" } });
   check("سؤال جديد بعد الحذف الكامل يصل ويظهر عند المدرس", freshQ.status === 201 && (await call(anonRoute.GET, "GET", `/api/anon-questions?sectionId=${g.id}`, { cookie: sami })).json.questions.length === 1);
 
+  section("الواجبات والرفع المجزَّأ: الحدود والواجهات");
+  const readSrc = (file: string): string => fs.readFileSync(path.join(process.cwd(), file), "utf8");
+  const limitsLib = await import("../src/lib/uploadLimits");
+  const sourcesSrc = readSrc("src/components/teacher/SourcesPanel.tsx");
+  const clientSrc = readSrc("src/lib/uploadClient.ts");
+  const lectureRouteSrc = readSrc("src/app/api/lectures/upload/route.ts");
+  const uploadsRouteSrc = readSrc("src/app/api/uploads/[id]/route.ts");
+  check("حدود الرفع: محاضرة 50MB، ملف مرجعي 50MB، تسليم 25MB، جزء 3MB", limitsLib.UPLOAD_LIMIT_MB.lecture === 50 && limitsLib.UPLOAD_LIMIT_MB.assignment_reference === 50 && limitsLib.UPLOAD_LIMIT_MB.assignment_submission === 25 && limitsLib.UPLOAD_CHUNK_MB === 3);
+  check("رفع المحاضرة في الواجهة مجزَّأ بنسبة مئوية ويرسل uploadId (لا multipart كبير)", sourcesSrc.includes("uploadFileChunked") && sourcesSrc.includes("UploadProgress") && sourcesSrc.includes("uploadId") && sourcesSrc.includes("LECTURE_UPLOAD_MAX_MB"));
+  check("عميل الرفع: أجزاء متتابعة، تقدّم ≤ 99 حتى الإنهاء، إعادة محاولة، تحقق من الحجم والامتداد قبل الإرسال", clientSrc.includes("UPLOAD_CHUNK_BYTES") && clientSrc.includes("onProgress") && clientSrc.includes("validateUploadFile") && /attempt/i.test(clientSrc) && clientSrc.includes("Math.min(99"));
+  check("مسار رفع المحاضرة يقبل uploadId ويبقى 413 للحجم الزائد برسالة الحدّ 50MB", lectureRouteSrc.includes("uploadId") && lectureRouteSrc.includes("assembleUpload") && lectureRouteSrc.includes("uploadLimitBytes") && lectureRouteSrc.includes("413"));
+  check("مسار /api/uploads محمي بـ requireRole ويحدّ الجزء بـ 3MB ومعدّل الإرسال", uploadsRouteSrc.includes("requireRole") && uploadsRouteSrc.includes("UPLOAD_CHUNK_BYTES") && uploadsRouteSrc.includes("checkRateLimit"));
+  check("README وCLAUDE.md يوثّقان الواجبات والرفع المجزَّأ والحدود", /الواجبات/.test(readSrc("README.md")) && /50MB/.test(readSrc("README.md")) && /25MB/.test(readSrc("README.md")) && /assignments/i.test(readSrc("CLAUDE.md")) && /uploads/i.test(readSrc("CLAUDE.md")));
+
   section("سلامة القاعدة");
   const finalDb = await storage.getDatabase();
   const report = integrity.validateDatabase(finalDb);

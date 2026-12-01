@@ -188,3 +188,63 @@ END
 $files$;
 
 INSERT INTO edumaster_migrations (version, name) VALUES (3, 'lecture_files') ON CONFLICT DO NOTHING;
+
+-- ترحيل 4: assignments_uploads
+
+CREATE TABLE IF NOT EXISTS edumaster_upload_chunks (
+  upload_id   text        NOT NULL,
+  idx         integer     NOT NULL,
+  user_id     text        NOT NULL,
+  purpose     text        NOT NULL,
+  file_name   text        NOT NULL,
+  mime        text        NOT NULL,
+  total_size  bigint      NOT NULL,
+  chunk_count integer     NOT NULL,
+  data        bytea       NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (upload_id, idx)
+);
+CREATE INDEX IF NOT EXISTS edumaster_upload_chunks_created_idx ON edumaster_upload_chunks (created_at);
+
+ALTER TABLE edumaster_upload_chunks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE edumaster_upload_chunks FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON edumaster_upload_chunks FROM PUBLIC;
+DO $guard_edumaster_upload_chunks$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'edumaster_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON edumaster_upload_chunks TO edumaster_app;
+    EXECUTE 'DROP POLICY IF EXISTS app_all ON edumaster_upload_chunks';
+    EXECUTE 'CREATE POLICY app_all ON edumaster_upload_chunks FOR ALL TO edumaster_app USING (true) WITH CHECK (true)';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON edumaster_upload_chunks FROM anon; END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON edumaster_upload_chunks FROM authenticated; END IF;
+END
+$guard_edumaster_upload_chunks$;
+
+CREATE TABLE IF NOT EXISTS edumaster_assignment_files (
+  file_id       text        PRIMARY KEY,
+  assignment_id text        NOT NULL,
+  mime          text        NOT NULL,
+  size_bytes    integer     NOT NULL,
+  data          bytea       NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS edumaster_assignment_files_assignment_idx ON edumaster_assignment_files (assignment_id);
+
+ALTER TABLE edumaster_assignment_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE edumaster_assignment_files FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON edumaster_assignment_files FROM PUBLIC;
+DO $guard_edumaster_assignment_files$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'edumaster_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON edumaster_assignment_files TO edumaster_app;
+    EXECUTE 'DROP POLICY IF EXISTS app_all ON edumaster_assignment_files';
+    EXECUTE 'CREATE POLICY app_all ON edumaster_assignment_files FOR ALL TO edumaster_app USING (true) WITH CHECK (true)';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON edumaster_assignment_files FROM anon; END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON edumaster_assignment_files FROM authenticated; END IF;
+END
+$guard_edumaster_assignment_files$;
+
+
+INSERT INTO edumaster_migrations (version, name) VALUES (4, 'assignments_uploads') ON CONFLICT DO NOTHING;

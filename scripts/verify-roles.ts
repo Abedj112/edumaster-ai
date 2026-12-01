@@ -249,7 +249,7 @@ async function main(): Promise<void> {
   delete legacy.confidentialMessages;
   legacy.meta.schemaVersion = 8;
   const migrated = storage.migrateStored(legacy);
-  check("ترحيل المخطط 8 يضيف confidentialMessages فارغة ويصل إلى 10", migrated !== null && Array.isArray(migrated.confidentialMessages) && migrated.confidentialMessages.length === 0 && migrated.meta.schemaVersion === 10);
+  check("ترحيل المخطط 8 يضيف confidentialMessages فارغة ويصل إلى 11", migrated !== null && Array.isArray(migrated.confidentialMessages) && migrated.confidentialMessages.length === 0 && migrated.meta.schemaVersion === 11);
   const v9 = structuredClone(afterAll) as unknown as Record<string, any>;
   v9.meta.schemaVersion = 9;
   const old = { subject: "قديمة", text: "رسالة مجهولة قديمة قبل إلغاء الإرسال المجهول", status: "new", replies: [], createdAt: "2026-01-01T10:00:00.000Z", updatedAt: "2026-01-01T10:00:00.000Z" };
@@ -259,7 +259,7 @@ async function main(): Promise<void> {
   ];
   const migrated10 = storage.migrateStored(v9);
   const m10 = migrated10?.confidentialMessages ?? [];
-  check("ترحيل 9 ← 10: تُحذف isAnonymous وticketHash من كل الرسائل", migrated10 !== null && migrated10.meta.schemaVersion === 10 && m10.length === 2 && m10.every((m) => !("isAnonymous" in m) && !("ticketHash" in m)), m10);
+  check("ترحيل 9 ← 10: تُحذف isAnonymous وticketHash من كل الرسائل", migrated10 !== null && migrated10.meta.schemaVersion === 11 && m10.length === 2 && m10.every((m) => !("isAnonymous" in m) && !("ticketHash" in m)), m10);
   check("المجهولة القديمة تبقى باسم عام بلا هوية، والمسمّاة تحتفظ باسمها ورقمها", m10[0]?.studentName === LEGACY_ANONYMOUS_NAME && m10[0]?.studentId === null && m10[1]?.studentName === "طالب قديم مسمّى" && m10[1]?.studentNumber === "2024001" && m10[1]?.studentId === "stu-x");
   check("سلامة الرسائل بعد الترحيل نظيفة (المجهولة القديمة مسموحة باسمها العام فقط)", confidentialProblems({ confidentialMessages: m10 }).length === 0, confidentialProblems({ confidentialMessages: m10 }));
 
@@ -380,6 +380,41 @@ async function main(): Promise<void> {
   check("وتتكرر العودة بنجاح (دورة كاملة)", backAgain.status === 200 && backAgain.json.user?.role === "instructor");
   const relogin = await googleSignIn("listed.head@hebron.edu", "د. رئيس مُدرج", "g-head-1");
   check("بريد مُدرج في EDUMASTER_DEPT_HEAD_EMAILS يعود رئيس قسم عند دخول Google جديد (سلوك موثَّق)", relogin.user.role === "dept_head");
+
+  /* ═════ ⑫ الواجبات: الأدوار والملكية وعضوية المجموعة ═════ */
+  section("⑫ الواجبات: كل المسارات محمية بـ requireRole، والملكية والعضوية وقراءة رئيس القسم");
+  const routeFiles = ["src/app/api/assignments/route.ts", "src/app/api/assignments/[id]/route.ts", "src/app/api/assignments/[id]/submit/route.ts", "src/app/api/assignments/[id]/submissions/[submissionId]/route.ts", "src/app/api/assignments/summary/route.ts", "src/app/api/assignment-files/[fileId]/route.ts", "src/app/api/uploads/[id]/route.ts"];
+  check("كل مسارات الواجبات والرفع تبدأ بـ requireRole", routeFiles.every((file) => fs.readFileSync(path.join(process.cwd(), file), "utf8").includes("requireRole(")), routeFiles.filter((file) => !fs.readFileSync(path.join(process.cwd(), file), "utf8").includes("requireRole(")));
+  const accessLib = await import("../src/lib/assignmentAccess");
+  /* قاعدة تركيبية صغيرة: دالة الصلاحيات لا تقرأ إلا المدرسين والمجموعات (لا تعتمد على بيانات التجربة). */
+  const synthetic = {
+    teachers: [
+      { id: "t-owner", departmentId: "dep-a" },
+      { id: "t-peer", departmentId: "dep-a" },
+      { id: "t-far", departmentId: "dep-b" },
+    ],
+    sections: [{ id: "sec-a", teacherId: "t-owner", studentIds: ["stu-1", "stu-2"], deletedAt: null }],
+    users: [],
+    assignments: [],
+    assignmentSubmissions: [],
+  };
+  const asg = { id: "asg-roles-check", sectionId: "sec-a", courseId: "c", teacherId: "t-owner" } as never;
+  const level = (role: string, extra: Record<string, unknown>, db: unknown = synthetic) => accessLib.assignmentAccess(db as never, { kind: "user", user: { id: "u", role, ...extra } } as never, asg);
+  check("مدرس الواجب ⇒ owner", level("instructor", { teacherId: "t-owner", studentId: null }) === "owner");
+  check("مدرس آخر بنفس القسم ⇒ لا وصول", level("instructor", { teacherId: "t-peer", studentId: null }) === null);
+  check("رئيس القسم (نفس القسم) ⇒ department للقراءة", level("dept_head", { teacherId: "t-peer", studentId: null }) === "department");
+  check("رئيس قسم من قسم آخر ⇒ لا وصول", level("dept_head", { teacherId: "t-far", studentId: null }) === null);
+  check("طالب عضو في المجموعة ⇒ student", level("student", { studentId: "stu-1", teacherId: null }) === "student");
+  check("طالب ليس في المجموعة ⇒ لا وصول", level("student", { studentId: "stu-9", teacherId: null }) === null);
+  check("ضمان الجودة ⇒ لا وصول", level("qa_admin", { teacherId: null, studentId: null }) === null);
+  check("رمز البرمجة (token) ⇒ department (قراءة)", accessLib.assignmentAccess(synthetic as never, { kind: "token" } as never, asg) === "department");
+  check("مجموعة محذوفة (deletedAt) تُسقط وصول الطالب", level("student", { studentId: "stu-1", teacherId: null }, { ...synthetic, sections: [{ ...synthetic.sections[0], deletedAt: "2026-01-01T00:00:00.000Z" }] }) === null);
+  const sub = { id: "sub-1", studentId: "stu-1" } as never;
+  const subLevel = (role: string, extra: Record<string, unknown>) => accessLib.submissionAccess(synthetic as never, { kind: "user", user: { id: "u", role, ...extra } } as never, asg, sub);
+  check("تسليم الطالب: صاحبه فقط من الطلبة، والمدرس owner، ورئيس القسم قراءة", subLevel("student", { studentId: "stu-1", teacherId: null }) === "student" && subLevel("student", { studentId: "stu-2", teacherId: null }) === null && subLevel("instructor", { teacherId: "t-owner", studentId: null }) === "owner" && subLevel("dept_head", { teacherId: "t-peer", studentId: null }) === "department");
+  const sqlText = (await import("../src/lib/db/pgSchema")).fullSqlScript();
+  check("جداول الواجبات والأجزاء server-only: بلا سياسة قراءة للدور المقيَّد (edumaster_reader)", !sqlText.split("\n").some((line) => /edumaster_reader/.test(line) && /assignment|upload_chunks/i.test(line)));
+  check("جدول ملفات الواجبات وأجزاء الرفع بأمان RLS وFORCE", /ALTER TABLE edumaster_assignment_files ENABLE ROW LEVEL SECURITY/.test(sqlText) && /ALTER TABLE edumaster_upload_chunks FORCE ROW LEVEL SECURITY/.test(sqlText));
 
   console.log(`\nالنتيجة: ${passed} نجحت، ${failed} فشلت`);
   if (failed > 0) process.exit(1);

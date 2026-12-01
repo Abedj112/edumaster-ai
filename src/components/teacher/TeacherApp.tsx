@@ -1,7 +1,7 @@
 "use client";
 
 import IconTile from "@/components/IconTile";
-import { BarChart3, CalendarCheck, ClipboardCheck, ClipboardList, FolderPlus, Library, Lock, Mail, MessageCircleQuestion, TriangleAlert, Users, UserPlus, Video, Zap, type LucideIcon } from "lucide-react";
+import { BarChart3, CalendarCheck, ClipboardCheck, ClipboardList, NotebookPen, FolderPlus, Library, Lock, Mail, MessageCircleQuestion, TriangleAlert, Users, UserPlus, Video, Zap, type LucideIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -22,6 +22,7 @@ const PanelLoading = () => (
 );
 const lazyPanel = <P extends object>(loader: () => Promise<{ default: React.ComponentType<P> }>) => dynamic(loader, { loading: PanelLoading });
 const ConfidentialInbox = lazyPanel(() => import("@/components/teacher/ConfidentialInbox"));
+const AssignmentsPanel = lazyPanel(() => import("@/components/teacher/AssignmentsPanel"));
 const AnonQuestionsPanel = lazyPanel(() => import("@/components/teacher/AnonQuestionsPanel"));
 const AttendancePanel = lazyPanel(() => import("@/components/teacher/AttendancePanel"));
 const GroupsPanel = lazyPanel(() => import("@/components/teacher/GroupsPanel"));
@@ -46,6 +47,7 @@ const TAB_META: Record<TeacherTab, { title: string; hint: string; icon: LucideIc
   attendance: { title: "الحضور والغياب", hint: "سجّل حضور المحاضرة بنقرة لكل طالب واحفظ الكشف.", icon: CalendarCheck },
   messages: { title: "سجل الرسائل", hint: "راسل طلبتك، وراجع سجل مراسلاتك مع ردودهم. الإشعارات كلها في الجرس أسفل الشاشة.", icon: Mail },
   plans: { title: "خطط علاجية مقترحة", hint: "اقتراحات مبنية على أداء مجموعتك وغيابها: راجعها وعدّلها واعتمدها ثم طبّقها على طلبتك.", icon: ClipboardList },
+  assignments: { title: "الواجبات", hint: "انشر واجباً لمجموعتك، تابع من سلّم، حمّل تسليمات الطلبة وقيّمها بدرجة وملاحظة.", icon: NotebookPen },
   confidential: { title: "الرسائل السرية", hint: "رسائل الطلبة الخاصة الموجَّهة إلى رئيس القسم وحده، واسم كل طالب ورقمه ظاهران لك.", icon: Lock },
   students: { title: "تقدم الطلبة", hint: "من يحتاج مساعدتك الآن؟ مستوى الإتقان وخطر التعثر لكل طالب.", icon: Users },
 };
@@ -59,7 +61,7 @@ function resolveTab(requested: string | null | undefined, role: string | undefin
   if (!name || !(TEACHER_TABS as readonly string[]).includes(name)) return fallback;
   const tab = name as TeacherTab;
   if (tab === "confidential" && role !== "dept_head") return fallback;
-  if (!isTeacherRole(role) && (tab === "online" || tab === "quiz" || tab === "attendance" || tab === "ask" || tab === "messages" || tab === "polls" || tab === "plans")) return fallback;
+  if (!isTeacherRole(role) && (tab === "online" || tab === "quiz" || tab === "attendance" || tab === "ask" || tab === "messages" || tab === "polls" || tab === "plans" || tab === "assignments")) return fallback;
   return tab;
 }
 
@@ -170,6 +172,7 @@ function TeacherWorkspace({ initialTab = null, groupId = null }: { initialTab?: 
         {tab === "groups" ? <GroupsPanel readOnly={!isTeacherRole(user?.role)} onChanged={reload} /> : null}
         {tab === "online" && isTeacherRole(user?.role) ? <OnlineLecturePanel /> : null}
         {tab === "polls" ? <PollsPanel /> : null}
+        {tab === "assignments" && isTeacherRole(user?.role) ? <AssignmentsPanel /> : null}
         {tab === "plans" && isTeacherRole(user?.role) ? <PlansPanel /> : null}
         {tab === "ask" ? <AnonQuestionsPanel /> : null}
         {tab === "messages" ? <MessagesPanel /> : null}

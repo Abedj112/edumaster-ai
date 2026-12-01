@@ -235,10 +235,65 @@ END
 $files$;
 `;
 
+/**
+ * الترحيل 4: الواجبات والرفع المجزَّأ. جدولان مستقلان بالبايتات (لا يدخلان في edumaster_records):
+ *  - edumaster_upload_chunks: أجزاء الرفع المؤقتة (≤ 3MB للجزء) حتى يستهلكها المسار المستقبِل فيجمّعها ثم تُحذف؛ التنظيف تلقائي بعد ساعات.
+ *  - edumaster_assignment_files: ملفات الواجبات (مرجع المدرس وتسليمات الطلبة) تُقرأ عند الطلب فقط بعد التحقق من الصلاحية.
+ * مجموعتا السجلات assignments وassignmentSubmissions تُخزَّنان في edumaster_records كغيرهما، ولا تظهران في أي سياسة قراءة لـ
+ * edumaster_reader (الخادم وحده يصل إليهما ويفرض الملكية والعضوية في طبقة التطبيق) — الرفض الافتراضي.
+ */
+function serverOnlyTable(table: string): string {
+  return `
+ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON ${table} FROM PUBLIC;
+DO $guard_${table}$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'edumaster_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ${table} TO edumaster_app;
+    EXECUTE 'DROP POLICY IF EXISTS app_all ON ${table}';
+    EXECUTE 'CREATE POLICY app_all ON ${table} FOR ALL TO edumaster_app USING (true) WITH CHECK (true)';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON ${table} FROM anon; END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON ${table} FROM authenticated; END IF;
+END
+$guard_${table}$;
+`;
+}
+
+const MIGRATION_4 = `
+CREATE TABLE IF NOT EXISTS edumaster_upload_chunks (
+  upload_id   text        NOT NULL,
+  idx         integer     NOT NULL,
+  user_id     text        NOT NULL,
+  purpose     text        NOT NULL,
+  file_name   text        NOT NULL,
+  mime        text        NOT NULL,
+  total_size  bigint      NOT NULL,
+  chunk_count integer     NOT NULL,
+  data        bytea       NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (upload_id, idx)
+);
+CREATE INDEX IF NOT EXISTS edumaster_upload_chunks_created_idx ON edumaster_upload_chunks (created_at);
+${serverOnlyTable("edumaster_upload_chunks")}
+CREATE TABLE IF NOT EXISTS edumaster_assignment_files (
+  file_id       text        PRIMARY KEY,
+  assignment_id text        NOT NULL,
+  mime          text        NOT NULL,
+  size_bytes    integer     NOT NULL,
+  data          bytea       NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS edumaster_assignment_files_assignment_idx ON edumaster_assignment_files (assignment_id);
+${serverOnlyTable("edumaster_assignment_files")}
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "init", sql: MIGRATION_1 },
   { version: 2, name: "indexes_confidential", sql: MIGRATION_2 },
   { version: 3, name: "lecture_files", sql: MIGRATION_3 },
+  { version: 4, name: "assignments_uploads", sql: MIGRATION_4 },
 ];
 
 export const MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS edumaster_migrations (version int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());`;

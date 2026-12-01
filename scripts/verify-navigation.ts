@@ -220,6 +220,27 @@ async function main(): Promise<void> {
   check("حراس الدخول يستعملون loginUrl (لا next بآخر مجموعة)", read("src/lib/pageGuard.ts").includes("loginUrl(nextPath)") && read("src/components/session/RouteGuard.tsx").includes("loginUrl(") && read("src/app/login/page.tsx").includes("landingPathFor("));
   check("الخروج وصفحة الدخول ينظّفان حالة التنقل", read("src/components/session/SessionProvider.tsx").includes("clearSavedNavigation()") && read("src/components/auth/LoginView.tsx").includes("clearSavedNavigation()"));
 
+  /* تبويب «الواجبات»: التنقل والشارة وواجهتا المدرس والطالب */
+  const navLib = await import("../src/lib/navigation");
+  const teacherItems = navLib.navFor("instructor").flatMap((group) => group.items);
+  const studentItems = navLib.navFor("student").flatMap((group) => group.items);
+  const headItems = navLib.navFor("dept_head").flatMap((group) => group.items);
+  check("«الواجبات» في قائمة المدرس ورئيس القسم والطالب بأيقونة assignments", [teacherItems, headItems, studentItems].every((items) => items.some((item) => item.label === "الواجبات" && item.icon === "assignments")));
+  check("«الواجبات» غير موجودة لضمان الجودة", !navLib.navFor("qa_admin").flatMap((group) => group.items).some((item) => item.label === "الواجبات"));
+  check("رابط تبويب الواجبات يحمل المجموعة والتبويب (?tab=assignments)", [teacherItems, studentItems].every((items) => (items.find((item) => item.label === "الواجبات")?.tab ?? "") === "assignments"));
+  const appShell = read("src/components/AppShell.tsx");
+  const assignmentsPanel = read("src/components/teacher/AssignmentsPanel.tsx");
+  const assignmentsStudent = read("src/components/student/AssignmentsStudent.tsx");
+  const teacherApp = read("src/components/teacher/TeacherApp.tsx");
+  const studentAppSrc = read("src/components/student/StudentApp.tsx");
+  check("AppShell: أيقونة الواجبات وشارة data-testid=assignments-badge تُحدَّث من /api/assignments/summary", appShell.includes("NotebookPen") && appShell.includes('data-testid="assignments-badge"') && appShell.includes("useAssignmentBadge") && read("src/components/useAssignmentBadge.ts").includes("/api/assignments/summary"));
+  check("TeacherApp وStudentApp يعرضان لوحة الواجبات في تبويب assignments", teacherApp.includes("AssignmentsPanel") && teacherApp.includes('tab === "assignments"') && studentAppSrc.includes("AssignmentsStudent") && studentAppSrc.includes('tab === "assignments"'));
+  check("واجهة المدرس: إنشاء/إغلاق/حذف بتأكيد/تسليمات/درجة/ملاحظة/متأخر/في الوقت", ["assignment-new", "assignment-create", "assignment-title", "assignment-due", "assignment-max-grade", "assignment-ref-file", "assignment-delete-confirm", "grade-input-", "feedback-input-", "submission-state-"].every((id) => assignmentsPanel.includes(id)) && assignmentsPanel.includes("في الوقت") && assignmentsPanel.includes("متأخر") && assignmentsPanel.includes("حذف نهائي") && assignmentsPanel.includes("onBlur"));
+  check("واجهة المدرس: الملف المرجعي عبر الرفع المجزَّأ مع شريط تقدّم ونسبة", assignmentsPanel.includes("uploadFileChunked") && assignmentsPanel.includes("UploadProgress") && assignmentsPanel.includes("assignment_reference"));
+  check("واجهة الطالب: الحالات الأربع، نموذج التسليم، شريط التقدّم، الدرجة والملاحظة، التبويب متجاوب", assignmentsStudent.includes("STUDENT_STATE_LABELS") && assignmentsStudent.includes("uploadFileChunked") && assignmentsStudent.includes("UploadProgress") && assignmentsStudent.includes("student-grade-") && assignmentsStudent.includes("lg:grid-cols-2") && assignmentsStudent.includes("assignment_submission"));
+  const stateLabels = (await import("../src/lib/assignmentLimits")).STUDENT_STATE_LABELS;
+  check("نصوص الحالات: لم يُسلَّم بعد / تم التسليم ✓ / متأخر / تم التقييم", stateLabels.not_submitted === "لم يُسلَّم بعد" && stateLabels.submitted === "تم التسليم ✓" && stateLabels.late === "متأخر" && stateLabels.graded === "تم التقييم");
+
   /* وضع التركيز بملء الشاشة للمحادثة والكتابة (جلسة مرشد + المساعد الدراسي) */
   const focus = read("src/components/FocusShell.tsx");
   const parts = read("src/components/ChatParts.tsx");

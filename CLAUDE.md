@@ -3,6 +3,16 @@
 دليل المشروع للمطوّرين ولأي وكيل برمجي (Claude Code). **الإصدار الحالي 3.0.0 (جاهزية الإنتاج — انظر «القسم −1» أدناه)؛ المرحلة 6 من 6 ✅ (1.0.0) — الخريطة المعرفية التفاعلية، لوحة الجودة والتنبؤ، تكامل Google Classroom.** ثم تحديث لاحق: دخول عبر Google ومجموعات بأكواد انضمام وحذف جولة العرض.
 
 
+## −6) الواجبات والرفع المجزَّأ (يسبق باقي الوثيقة عند التعارض)
+
+- **المخطط 11**: `assignments` و`assignmentSubmissions` (أنواع في `types/edumaster.ts`). تسليم واحد لكل طالب لكل واجب؛ السلامة في `integrity.ts` (الواجب ضمن مجموعة ومدرس/مساق متطابقين، الدرجة 0..maxGrade، بلا تكرار) دون اشتراط عضوية الطالب الحالية (إخراج طالب لا يكسر الحفظ).
+- **المنطق** `lib/assignments.ts`: `createAssignment` · `setAssignmentStatus` · `deleteAssignment`/`removeAssignments` · `assertCanSubmit` · `submitAssignment` · `gradeSubmission` وبناة العرض. القواعد: التسليم الأول بعد الموعد مقبول ويُوسَم متأخراً، الاستبدال قبل الموعد فقط (409 `deadline_passed`) وبشرط أن يكون الواجب مفتوحاً (409 `assignment_closed`) وغير مقيَّم (409 `already_graded`) والمجموعة غير مؤرشفة. الكتابة لمدرس المجموعة فقط؛ رئيس القسم قراءة لمدرسي قسمه (`lib/assignmentAccess.ts`)؛ ضمان الجودة بلا وصول.
+- **المسارات** (كلها `requireRole`): `GET/POST /api/assignments` · `GET/PATCH/DELETE /api/assignments/:id` · `POST /api/assignments/:id/submit` (طالب) · `PATCH /api/assignments/:id/submissions/:submissionId` (تقييم) · `GET /api/assignments/summary` (الشارة) · `GET /api/assignment-files/:fileId[?inline=1]`.
+- **الرفع المجزَّأ** `lib/uploads.ts` + `app/api/uploads/[id]/route.ts` + عميل `lib/uploadClient.ts`: `PUT` جزء خام ≤ 3MB (`purpose,name,mime,size,count,index`) · `POST` إنهاء · `DELETE` إلغاء. الأغراض: `lecture` (50MB) و`assignment_reference` (50MB) للمدرس، و`assignment_submission` (25MB) للطالب؛ الحدود في `lib/uploadLimits.ts` (`UPLOAD_LIMIT_MB`, `UPLOAD_CHUNK_BYTES`). المستهلكون (`/api/lectures/upload` وإنشاء الواجب والتسليم) يستدعون `assembleUpload` بعد التحقق من الصلاحية ثم `discardUpload` عند النجاح. المخزن: `edumaster_upload_chunks` أو القرص أو الذاكرة (نسخة واحدة).
+- **الملفات** `lib/assignmentFiles.ts`: `edumaster_assignment_files` (BYTEA) أو `assignment-files/<id>.bin`؛ `contentMatchesExtension` يتحقق من التوقيع الثنائي. تُحذف البايتات بعد نجاح الحفظ (استبدال/حذف واجب/حذف مجموعة)، والسجل الوصفي يُؤرشف أولاً عبر `UpdateOptions.archivePayloads`.
+- **الواجهة**: `components/teacher/AssignmentsPanel.tsx` و`components/student/AssignmentsStudent.tsx` و`components/UploadProgress.tsx` و`components/assignments/FileLinks.tsx`؛ الشارة `useAssignmentBadge` + `assignmentBadgeStore`.
+- **قواعد يجب الحفاظ عليها**: لا تُضاف `assignments`/`assignmentSubmissions` إلى قوائم قراءة `edumaster_reader`؛ لا كتابة بايتات قبل التحقق من الأهلية؛ لا تعديل ملف رُفع يحمل `uploadId` لمستخدم آخر. الفحص: `npm run verify:assignments`.
+
 ## −5) استجابة فورية لمحادثات «دراستي» (يسبق باقي الوثيقة عند التعارض)
 
 - **بث جلسة المفاهيم**: `POST /api/student/session/stream` (`student`، SSE عبر ReadableStream، `maxDuration` 90، ترويسة `x-accel-buffering: no`). الجسم نفسه كـ `POST /api/student/session` بـ `action:"answer"`. الأحداث: `meta` ثم `delta` (نص مرشد) ثم `done` (`NourDonePayload`: `view` و`evaluation` و`finalText` و`replaced` و`mode`) أو `error`. المنطق في `lib/nourStream.ts` (`runNourTurn`) والعميل `lib/nourStreamClient.ts` (`streamNourTurn`، لا EventSource).

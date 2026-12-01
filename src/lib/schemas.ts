@@ -103,6 +103,21 @@ export const pollCreateBody = z.object({ sectionId: idString, question: text(100
 export const pollPatchBody = z.object({ action: optionalText(20), shareResults: z.boolean().optional() });
 export const pollVoteBody = z.object({ optionId: text(120).min(1) });
 
+const numberOrText = z.union([z.number().finite(), text(20)]);
+export const assignmentCreateBody = z.object({
+  sectionId: idString,
+  title: text(400),
+  description: z.union([text(8000), z.null()]).optional(),
+  dueAt: z.union([text(40), z.null()]).optional(),
+  maxGrade: z.union([numberOrText, z.null()]).optional(),
+  /** معرّف رفع مجزَّأ مكتمل لملف الدكتور المرجعي (اختياري). */
+  uploadId: z.union([text(64), z.null()]).optional(),
+});
+export const assignmentPatchBody = z.object({ action: z.enum(["close", "reopen"]) });
+export const assignmentSubmitBody = z.object({ uploadId: z.union([text(64), z.null()]).optional(), note: z.union([text(4000), z.null()]).optional() });
+export const assignmentGradeBody = z.object({ grade: z.union([numberOrText, z.null()]), feedback: z.union([text(4000), z.null()]).optional() });
+export const assignmentListQuery = z.object({ sectionId: optionalId });
+
 export const profileBody = z.object({ avatar: z.union([text(4_000_000), z.null()]) });
 
 export const qaAlertBody = z.object({ studentId: idString, message: optionalText(5000) });
