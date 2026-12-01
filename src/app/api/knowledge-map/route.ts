@@ -12,7 +12,7 @@ import { parseQuery } from "@/lib/validation";
 import type { NextRequest, NextResponse } from "next/server";
 
 import { requireRole } from "@/lib/auth";
-import { errorMessage, fail, json } from "@/lib/http";
+import { fail, json, serverError } from "@/lib/http";
 import { buildKnowledgeMapView, viewerOf } from "@/lib/knowledgeMap";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +32,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (!view) return fail(404, "لا توجد مساقات متاحة لك في الخريطة المعرفية");
     return json(view);
   } catch (error) {
-    return fail(500, "تعذّر بناء الخريطة المعرفية", errorMessage(error));
+    return serverError(500, "تعذّر بناء الخريطة المعرفية", error);
   }
 }

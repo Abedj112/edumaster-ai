@@ -7,7 +7,7 @@
 import type { NextRequest, NextResponse } from "next/server";
 
 import { requireRole } from "@/lib/auth";
-import { errorMessage, fail, json } from "@/lib/http";
+import { fail, json, serverError } from "@/lib/http";
 import { buildQaDashboard, qaViewerOf } from "@/lib/qaReport";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +19,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     return json(buildQaDashboard(guard.db, qaViewerOf(guard.principal)));
   } catch (error) {
-    return fail(500, "تعذّر بناء لوحة ضمان الجودة", errorMessage(error));
+    return serverError(500, "تعذّر بناء لوحة ضمان الجودة", error);
   }
 }

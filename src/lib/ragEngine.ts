@@ -11,6 +11,7 @@
  * - الاستشهادات (Citations) تُستخرج دائماً من النص المسترجَع على الخادم، ولا تُؤخذ من مخرجات النموذج أبداً.
  */
 
+import { logServerError, publicAiMessage } from "@/lib/errorSafety";
 import {
   AiError,
   resolveAiConfig,
@@ -443,7 +444,7 @@ export async function pingEmbeddings(override?: AiOverride | null): Promise<Embe
     breakerUntil.delete(breakerKey(auth));
     return { ok: true, model: auth.embeddingModel, latencyMs: Date.now() - started, message: null };
   } catch (error) {
-    return { ok: false, model: auth.embeddingModel, latencyMs: null, message: error instanceof Error ? error.message : "فشل التضمين" };
+    return { ok: false, model: auth.embeddingModel, latencyMs: null, message: publicAiMessage(error) };
   }
 }
 
@@ -647,8 +648,8 @@ export async function retrieve(db: EduMasterDatabase, params: RagParams, overrid
     return finish(scope, docs.length, hits, "hybrid", auth.embeddingModel, generationModelFor(override), []);
   } catch (error) {
     breakerUntil.set(key, Date.now() + BREAKER_MS);
-    const message = error instanceof Error ? error.message : String(error);
-    return fallback([`تعذّر الاسترجاع الكثيف (${message})؛ استُخدم BM25 المحلي.`]);
+    logServerError("فشل الاسترجاع الكثيف", error);
+    return fallback([`تعذّر الاسترجاع الكثيف (${publicAiMessage(error)})؛ استُخدم BM25 المحلي.`]);
   }
 }
 

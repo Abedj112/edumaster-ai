@@ -14,8 +14,10 @@ import { QUESTION_KINDS, type QuestionKind } from "@/types/edumaster";
 import { aiOverrideFromRequest } from "@/lib/aiEngine";
 import { OUT_OF_SCOPE_MESSAGE, conceptInScope } from "@/lib/aiScope";
 import { requireAuth } from "@/lib/auth";
-import { clientKey, errorMessage, fail, isRecord, json, readJsonBody } from "@/lib/http";
+import { clientKey, fail, isRecord, json, readJsonBody, serverError } from "@/lib/http";
+import { canReadCourseText } from "@/lib/lectureAccess";
 import { checkRateLimit } from "@/lib/rateLimit";
+import { denyDuringLiveQuiz } from "@/lib/quizLock";
 import { evaluateWithRag } from "@/lib/ragEvaluate";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +33,8 @@ function isKind(value: unknown): value is QuestionKind {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const guard = await requireAuth(request);
   if (!guard.ok) return guard.response;
+  const quizLocked = denyDuringLiveQuiz(guard);
+  if (quizLocked) return quizLocked;
   const limit = checkRateLimit(`ai-evaluate:${clientKey(request)}`, 40, 60_000);
   if (!limit.allowed) return fail(429, `طلبات كثيرة، حاول بعد ${limit.retryAfterSeconds} ثانية`);
 
@@ -54,6 +58,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (typeof questionId === "string") {
       const question = db.questions.find((item) => item.id === questionId);
       if (!question) return fail(404, "السؤال غير موجود");
+      if (!canReadCourseText(guard, question.courseId)) return fail(403, "هذا المساق ليس ضمن مساقاتك", { code: "not_your_course" });
       if (!question.published) return fail(409, "السؤال غير منشور (لم يعتمده المدرس أو خارج النطاق)");
       targetConceptId = question.conceptId;
       resolvedKind = question.kind;
@@ -61,6 +66,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     const concept = db.concepts.find((item) => item.id === targetConceptId);
     if (!concept) return fail(404, "المفهوم غير موجود");
+    if (!canReadCourseText(guard, concept.courseId)) return fail(403, "هذا المساق ليس ضمن مساقاتك", { code: "not_your_course" });
     if (!conceptInScope(db, concept)) return fail(409, OUT_OF_SCOPE_MESSAGE);
 
     const evaluation = await evaluateWithRag(db, {
@@ -71,6 +77,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
     return json({ ok: true, conceptId: concept.id, kind: resolvedKind ?? null, evaluation });
   } catch (error) {
-    return fail(500, "تعذّر تقييم الإجابة", errorMessage(error));
+    return serverError(500, "تعذّر تقييم الإجابة", error);
   }
 }

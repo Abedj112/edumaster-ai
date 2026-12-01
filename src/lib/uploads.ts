@@ -15,6 +15,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import { getDataDir, getPgStoreForFiles } from "@/lib/db/storage";
+import { isBlockedFileName, sanitizeFileName, verifyUploadContent, type UploadContentVerdict } from "@/lib/fileSafety";
 import {
   UPLOAD_CHUNK_BYTES,
   UPLOAD_PURPOSES,
@@ -238,6 +239,16 @@ export function parsePurpose(value: unknown): UploadPurpose {
   return value;
 }
 
+/**
+ * يرفض الرفع المحظور أو النشط (HTML/SVG/سكربت/تنفيذي) فور اكتشافه. تطابق التوقيع مع الامتداد (content_mismatch)
+ * يفحصه مستهلك الملف نفسه (المحاضرة/الواجب) برسالته وكوده الخاصين، فلا يُرفض هنا.
+ */
+function rejectUnsafeUpload(verdict: UploadContentVerdict): void {
+  if (verdict.ok || verdict.code === "content_mismatch") return;
+  const code = verdict.code === "blocked_extension" ? "bad_extension" : (verdict.code ?? "bad_content");
+  throw new UploadError(verdict.message ?? "ملف غير مقبول", 415, code);
+}
+
 export function parseUploadId(value: unknown): string {
   if (typeof value !== "string" || !UPLOAD_ID_PATTERN.test(value)) throw new UploadError("معرّف الرفع غير صالح", 400, "invalid_upload_id");
   return value;
@@ -245,8 +256,9 @@ export function parseUploadId(value: unknown): string {
 
 /** يتحقق من وصف الرفع (الاسم والحجم والعدد والامتداد) قبل قبول أي جزء. */
 export function validateMeta(input: { uploadId: string; userId: string; purpose: UploadPurpose; fileName: unknown; mime: unknown; totalSize: unknown; chunkCount: unknown }): UploadMeta {
-  const fileName = typeof input.fileName === "string" ? input.fileName.replace(/[\u0000-\u001f<>:"/\\|?*]/g, "_").trim().slice(0, 180) : "";
+  const fileName = typeof input.fileName === "string" ? sanitizeFileName(input.fileName, "") : "";
   if (!fileName) throw new UploadError("اسم الملف مطلوب", 400, "invalid_name");
+  if (isBlockedFileName(fileName)) throw new UploadError("نوع الملف محظور لأسباب أمنية (HTML/SVG/السكربت/التنفيذية)", 415, "bad_extension");
   const totalSize = Number(input.totalSize);
   if (!Number.isInteger(totalSize) || totalSize < 1) throw new UploadError("الملف فارغ", 422, "empty");
   if (totalSize > uploadLimitBytes(input.purpose)) throw new UploadError(uploadOversizeMessage(input.purpose, totalSize), 413, "too_large");
@@ -271,6 +283,11 @@ export async function saveChunk(meta: UploadMeta, index: number, bytes: Uint8Arr
   const isLast = index === meta.chunkCount - 1;
   const expected = isLast ? meta.totalSize - UPLOAD_CHUNK_BYTES * (meta.chunkCount - 1) : UPLOAD_CHUNK_BYTES;
   if (bytes.length !== expected) throw new UploadError("حجم الجزء لا يطابق التقسيم المعلن", 400, "invalid_chunk_size");
+  /* الجزء الأول يحمل توقيع الملف: يُرفض المتنكّر/النشط مبكراً قبل استقبال بقية الأجزاء. */
+  if (index === 0) {
+    const verdict = verifyUploadContent(meta.fileName, bytes.subarray(0, Math.min(bytes.length, 4096)), allowedExtensionsFor(meta.purpose));
+    rejectUnsafeUpload(verdict);
+  }
   const store = await backend();
   const existing = await store.list(meta.uploadId);
   if (existing && existing.meta.userId !== meta.userId) throw new UploadError("معرّف الرفع مستخدم", 403, "upload_forbidden");
@@ -306,6 +323,8 @@ export async function assembleUpload(uploadId: string, userId: string, purpose: 
   const parts = await store.read(uploadId, status.received);
   const bytes = Buffer.concat(parts);
   if (bytes.length !== status.meta.totalSize) throw new UploadError("الملف المجمَّع لا يطابق الحجم المعلن؛ أعد الرفع", 422, "assembled_mismatch");
+  const verdict = verifyUploadContent(status.meta.fileName, bytes.subarray(0, Math.min(bytes.length, 4096)), allowedExtensionsFor(status.meta.purpose));
+  rejectUnsafeUpload(verdict);
   return { meta: status.meta, bytes };
 }
 

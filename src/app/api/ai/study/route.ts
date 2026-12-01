@@ -20,8 +20,10 @@ import { type NextRequest } from "next/server";
 
 import { aiOverrideFromRequest, resolveAiConfig } from "@/lib/aiEngine";
 import { requireRole } from "@/lib/auth";
+import { logServerError, publicAiMessage } from "@/lib/errorSafety";
 import { clientKey, fail, isRecord, readJsonBody } from "@/lib/http";
 import { lectureRights } from "@/lib/lectureAccess";
+import { denyDuringLiveQuiz } from "@/lib/quizLock";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { aiStudyBody } from "@/lib/schemas";
 import { STUDY_LIMITS, buildLocalPages, sliceStudyContext, type ChatHistoryTurn, type StudyKind } from "@/lib/studyContext";
@@ -43,6 +45,8 @@ export async function POST(request: NextRequest): Promise<Response> {
      بقية التحققات (حد المعدل، النطاق المعتمد، الكويز المباشر، الصفحة) حسابات ذاكرة فورية على القاعدة المحمَّلة. */
   const [guard, body] = await Promise.all([requireRole(request, ["student", "instructor"]), readJsonBody(request)]);
   if (!guard.ok) return guard.response;
+  const quizLocked = denyDuringLiveQuiz(guard, "المساعد الدراسي متوقف أثناء الكويز المباشر");
+  if (quizLocked) return quizLocked;
 
   const who = guard.principal.kind === "user" ? guard.principal.user.id : clientKey(request);
   const burst = checkRateLimit(`ai-study:${who}`, 30, 60_000);
@@ -63,12 +67,6 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (!lecture) return fail(404, "المحاضرة غير موجودة");
   const rights = lectureRights(guard, lecture);
   if (!rights.text) return fail(403, "لا تملك صلاحية عرض هذه المحاضرة");
-
-  if (guard.principal.kind === "user" && guard.principal.user.role === "student") {
-    const studentId = guard.principal.user.studentId;
-    const inQuiz = db.liveQuizzes.some((quiz) => quiz.status === "live" && db.sections.some((section) => section.id === quiz.sectionId && studentId !== null && section.studentIds.includes(studentId)));
-    if (inQuiz) return fail(423, "المساعد الدراسي متوقف أثناء الكويز المباشر", { code: "quiz_live" });
-  }
 
   const pages = buildLocalPages(db.chunks, lecture, rights.range);
   if (!pages.some((entry) => entry.page === page)) return fail(404, "هذه الصفحة خارج النطاق المتاح لك أو لا نص فيها");
@@ -93,8 +91,8 @@ export async function POST(request: NextRequest): Promise<Response> {
         }
       } catch (error) {
         if (!abort.signal.aborted) {
-          const message = error instanceof Error ? error.message : "تعذّر إكمال الإجابة";
-          controller.enqueue(frame("error", { message: message.slice(0, 240) }));
+          logServerError("فشل بث المساعد الدراسي", error);
+          controller.enqueue(frame("error", { message: publicAiMessage(error) }));
         }
       } finally {
         try {

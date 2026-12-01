@@ -16,7 +16,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { resolveStudentTarget, teacherSectionIds } from "@/lib/access";
 import { requireAuth } from "@/lib/auth";
 import { getDatabase } from "@/lib/db/storage";
-import { clientKey, errorMessage, fail, json } from "@/lib/http";
+import { clientKey, fail, json, serverError } from "@/lib/http";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { awaitSessionWrite } from "@/lib/sessionWrites";
 import { buildOverview, buildRoster } from "@/lib/studentView";
@@ -53,6 +53,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (!overview) return fail(404, "الطالب غير موجود");
     return json({ ok: true, revision: db.meta.revision, ...overview });
   } catch (error) {
-    return fail(500, "تعذّر تحميل بيانات الطالب", errorMessage(error));
+    return serverError(500, "تعذّر تحميل بيانات الطالب", error);
   }
 }

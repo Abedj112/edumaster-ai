@@ -263,38 +263,88 @@ async function main(): Promise<void> {
   check("المجهولة القديمة تبقى باسم عام بلا هوية، والمسمّاة تحتفظ باسمها ورقمها", m10[0]?.studentName === LEGACY_ANONYMOUS_NAME && m10[0]?.studentId === null && m10[1]?.studentName === "طالب قديم مسمّى" && m10[1]?.studentNumber === "2024001" && m10[1]?.studentId === "stu-x");
   check("سلامة الرسائل بعد الترحيل نظيفة (المجهولة القديمة مسموحة باسمها العام فقط)", confidentialProblems({ confidentialMessages: m10 }).length === 0, confidentialProblems({ confidentialMessages: m10 }));
 
-  section("⑨ الرمز الافتراضي 1234 وتجاوزه بمتغير البيئة");
+  section("⑨ رمز رئيس القسم: لا رمز افتراضي، قوة إلزامية، وقفل بعد التخمين");
   const saved = process.env.EDUMASTER_DEPT_HEAD_CODE;
+  const deptHeadLib = await import("../src/lib/deptHead");
+  const rateLimit = await import("../src/lib/rateLimit");
+  rateLimit.resetRateLimitsForTests();
+  const roleOf = async (id: string) => (await storage.getDatabase()).users.find((u) => u.id === id)?.role;
+  const promote = (cookie: string, code: string, ip?: string) => call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie, body: { code }, ip });
+
   delete process.env.EDUMASTER_DEPT_HEAD_CODE;
   const fresh = await googleSignIn("teacher.two@hebron.edu", "د. مدرس ثانٍ", "g-teacher-2");
-  check("بلا متغير بيئة يظهر الزر (الرمز الافتراضي مفعَّل)", (await me(fresh.token)).canActivateDeptHead === true);
-  const wrongDefault = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "anything-goes-here" } });
-  check("رمز خاطئ ⇒ 403 bad_code ولا ترقية", wrongDefault.status === 403 && wrongDefault.json.details?.code === "bad_code" && (await storage.getDatabase()).users.find((u) => u.id === fresh.user.id)?.role === "instructor", [wrongDefault.status, wrongDefault.json]);
-  const near = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "12345" } });
-  check("12345 و123 ليسا 1234 ⇒ 403", near.status === 403 && (await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "123" } })).status === 403);
-  const accepted = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "1234" } });
-  check("الرمز 1234 يُقبل ⇒ 200 وبلا خطأ 503", accepted.status === 200 && accepted.json.ok === true && accepted.json.user?.role === "dept_head" && accepted.json.redirect === "/teacher", [accepted.status, accepted.json]);
-  check("الحساب صار dept_head في القاعدة", (await storage.getDatabase()).users.find((u) => u.id === fresh.user.id)?.role === "dept_head");
+  check("بلا متغير بيئة لا يوجد رمز افتراضي: الحالة unset والترقية معطَّلة", deptHeadLib.deptHeadCodeStatus() === "unset" && deptHeadLib.isDeptHeadPromotionEnabled() === false);
+  check("بلا متغير بيئة يُخفى الزر (canActivateDeptHead=false)", (await me(fresh.token)).canActivateDeptHead === false);
+  const noEnv1234 = await promote(fresh.token, "1234");
+  check("بلا متغير بيئة: الرمز 1234 لا يرقّي ⇒ 503 dept_head_disabled", noEnv1234.status === 503 && noEnv1234.json.details?.code === "dept_head_disabled" && (await roleOf(fresh.user.id)) === "instructor", [noEnv1234.status, noEnv1234.json]);
+  check("verifyDeptHeadCode ترفض أي قيمة حين تكون الترقية معطَّلة", deptHeadLib.verifyDeptHeadCode("1234") === false && deptHeadLib.verifyDeptHeadCode("") === false);
 
-  process.env.EDUMASTER_DEPT_HEAD_CODE = "   ";
-  const blank = await googleSignIn("teacher.blank@hebron.edu", "د. مدرس فارغ", "g-teacher-blank");
-  const blankOk = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: blank.token, body: { code: "1234" } });
-  check("متغير بيئة فارغ/مسافات ⇒ يبقى الافتراضي 1234 مقبولاً", blankOk.status === 200 && blankOk.json.user?.role === "dept_head", [blankOk.status, blankOk.json]);
+  const weakValues: Array<[string, string]> = [
+    ["1234", "رمز 1234 القديم"],
+    ["5678", "رمز قصير 5678"],
+    ["   ", "مسافات فقط"],
+    ["Ab1!xyz", "أقصر من 10 رموز"],
+    ["1234567890123", "أرقام فقط"],
+    ["aaaaaaaaaaaaaa", "حرف مكرر"],
+    ["ababababababab", "أقل من 5 رموز مختلفة"],
+    ["change-me-please-now", "قيمة نموذجية change-me"],
+    ["your-secret-code-2026", "قيمة نموذجية your-secret"],
+    ["password-password1", "قيمة تبدأ بـ password"],
+  ];
+  for (const [weak, label] of weakValues) {
+    process.env.EDUMASTER_DEPT_HEAD_CODE = weak;
+    rateLimit.resetRateLimitsForTests();
+    const status = deptHeadLib.deptHeadCodeStatus();
+    const reply = await promote(fresh.token, weak.trim() || "x");
+    const expected = weak.trim() === "" ? "unset" : "weak";
+    check(`قيمة ضعيفة (${label}) تُعطِّل الترقية: ${status} ⇒ 503 ولا ترقية`, status === expected && reply.status === 503 && reply.json.details?.code === "dept_head_disabled" && (await roleOf(fresh.user.id)) === "instructor" && (await me(fresh.token)).canActivateDeptHead === false, [status, reply.status, reply.json]);
+  }
 
-  process.env.EDUMASTER_DEPT_HEAD_CODE = "5678";
-  const custom = await googleSignIn("teacher.three@hebron.edu", "د. مدرس ثالث", "g-teacher-3");
-  const oldDefault = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: custom.token, body: { code: "1234" } });
-  check("عند ضبط المتغير على 5678: 1234 لم يعد مقبولاً", oldDefault.status === 403 && oldDefault.json.details?.code === "bad_code", [oldDefault.status, oldDefault.json]);
-  const customOk = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: custom.token, body: { code: "5678" } });
-  check("والرمز المضبوط 5678 (قصير) مقبول بلا حد أدنى للطول", customOk.status === 200 && customOk.json.user?.role === "dept_head", [customOk.status, customOk.json]);
+  process.env.EDUMASTER_DEPT_HEAD_CODE = "Hebron-Head-2026!x";
+  rateLimit.resetRateLimitsForTests();
+  check("رمز قوي من البيئة ⇒ ready ويظهر الزر", deptHeadLib.deptHeadCodeStatus() === "ready" && (await me(fresh.token)).canActivateDeptHead === true);
+  const wrongCode = await promote(fresh.token, "anything-goes-here");
+  check("رمز خاطئ ⇒ 403 bad_code ولا ترقية", wrongCode.status === 403 && wrongCode.json.details?.code === "bad_code" && (await roleOf(fresh.user.id)) === "instructor", [wrongCode.status, wrongCode.json]);
+  const near = await promote(fresh.token, "Hebron-Head-2026!");
+  check("رمز قريب (ناقص حرف) ⇒ 403 · و1234 ⇒ 403", near.status === 403 && (await promote(fresh.token, "1234")).status === 403);
+  const sloppy = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: fresh.token, body: { code: "Hebron-Head-2026!x", extra: true } });
+  check("حقل زائد في الجسم (strict) ⇒ 400 ولا ترقية", sloppy.status === 400 && (await roleOf(fresh.user.id)) === "instructor", [sloppy.status, sloppy.json]);
+  const accepted = await promote(fresh.token, "Hebron-Head-2026!x");
+  check("الرمز الصحيح من البيئة ⇒ 200 وdept_head والتوجيه /teacher", accepted.status === 200 && accepted.json.ok === true && accepted.json.user?.role === "dept_head" && accepted.json.redirect === "/teacher", [accepted.status, accepted.json]);
+  check("الحساب صار dept_head في القاعدة", (await roleOf(fresh.user.id)) === "dept_head");
+  check("الرمز لا يظهر أبداً في أي استجابة (me/الترقية)", !JSON.stringify(accepted.json).includes("Hebron-Head-2026") && !JSON.stringify(await me(cookieOf(accepted) as string)).includes("Hebron-Head-2026"));
 
-  process.env.EDUMASTER_DEPT_HEAD_CODE = "1234";
-  const explicit = await googleSignIn("teacher.four@hebron.edu", "د. مدرس رابع", "g-teacher-4");
-  const explicitOk = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: explicit.token, body: { code: "1234" } });
-  check("ضبط EDUMASTER_DEPT_HEAD_CODE=1234 صراحةً يعمل (لا يُرفض كقيمة ضعيفة)", explicitOk.status === 200 && explicitOk.json.user?.role === "dept_head", [explicitOk.status, explicitOk.json]);
+  const outsiderTry = await promote(outsider.token, "Hebron-Head-2026!x");
+  check("بريد غير جامعي لا يُرقّى حتى بالرمز الصحيح ⇒ 403 not_eligible", outsiderTry.status === 403 && outsiderTry.json.details?.code === "not_eligible" && (await roleOf(outsider.user.id)) === "instructor", [outsiderTry.status, outsiderTry.json]);
+  const studentTry = await promote(student.token, "Hebron-Head-2026!x");
+  check("الطالب لا يرقّي نفسه حتى بالرمز الصحيح ⇒ 403", studentTry.status === 403 && (await roleOf(student.user.id)) === "student", studentTry.status);
+  check("بلا جلسة ⇒ 401", (await call(activateRoute.POST, "POST", "/api/auth/dept-head", { body: { code: "Hebron-Head-2026!x" } })).status === 401);
+
+  rateLimit.resetRateLimitsForTests();
+  const guessed = await googleSignIn("teacher.guess@hebron.edu", "د. مخمّن", "g-teacher-guess");
+  const guessStatuses: number[] = [];
+  for (let i = 0; i < 5; i += 1) guessStatuses.push((await promote(guessed.token, `wrong-guess-${i}-xxxxxxxx`)).status);
+  const lockedRight = await promote(guessed.token, "Hebron-Head-2026!x");
+  check("5 محاولات فاشلة (403 ×5) ثم الرمز الصحيح يُرفض بالقفل 429 locked", guessStatuses.every((code) => code === 403) && lockedRight.status === 429 && lockedRight.json.details?.code === "locked" && (await roleOf(guessed.user.id)) === "instructor", [guessStatuses, lockedRight.status, lockedRight.json]);
+
+  rateLimit.resetRateLimitsForTests();
+  const sameIp = "203.0.113.77";
+  const bruteA = await googleSignIn("teacher.brute.a@hebron.edu", "د. أ", "g-brute-a");
+  const bruteB = await googleSignIn("teacher.brute.b@hebron.edu", "د. ب", "g-brute-b");
+  const bruteStatuses: number[] = [];
+  for (let i = 0; i < 4; i += 1) bruteStatuses.push((await promote(bruteA.token, `bad-guess-a-${i}-xxxxxx`, sameIp)).status);
+  for (let i = 0; i < 4; i += 1) bruteStatuses.push((await promote(bruteB.token, `bad-guess-b-${i}-xxxxxx`, sameIp)).status);
+  for (let i = 0; i < 2; i += 1) bruteStatuses.push((await promote(bruteB.token, `bad-guess-c-${i}-xxxxxx`, sameIp)).status);
+  const ipLocked = await promote(bruteB.token, "Hebron-Head-2026!x", sameIp);
+  check("تخمين من عنوان واحد عبر حسابين يقفل العنوان بعد 10 فشل ⇒ 429 حتى بالرمز الصحيح", ipLocked.status === 429 && (await roleOf(bruteB.user.id)) === "instructor", [bruteStatuses, ipLocked.status, ipLocked.json]);
+  rateLimit.resetRateLimitsForTests();
+
+  const evilOrigin = await activateRoute.POST(new NextRequest("http://localhost:3000/api/auth/dept-head", { method: "POST", headers: { host: "localhost:3000", origin: "https://evil.example", "content-type": "application/json", cookie: `${auth.SESSION_COOKIE}=${(await googleSignIn("teacher.csrf@hebron.edu", "د. CSRF", "g-teacher-csrf")).token}` }, body: JSON.stringify({ code: "Hebron-Head-2026!x" }) }));
+  check("طلب ترقية من أصل غريب (CSRF) ⇒ 403 ولا ترقية", evilOrigin.status === 403 && (await storage.getDatabase()).users.find((u) => u.email === "teacher.csrf@hebron.edu")?.role === "instructor");
 
   if (saved === undefined) delete process.env.EDUMASTER_DEPT_HEAD_CODE;
   else process.env.EDUMASTER_DEPT_HEAD_CODE = saved;
+  rateLimit.resetRateLimitsForTests();
 
   /* ═════ ⑩ حذف الرسائل السرية نهائياً (رئيس القسم) ═════ */
   section("⑩ حذف الرسائل السرية نهائياً مع أرشفة (رئيس القسم فقط)");
@@ -346,7 +396,8 @@ async function main(): Promise<void> {
 
   /* ═════ ⑪ العودة من رئيس قسم إلى دكتور عادي بلا كود ═════ */
   section("⑪ العودة إلى دكتور عادي بلا كود (DELETE /api/auth/dept-head)");
-  delete process.env.EDUMASTER_DEPT_HEAD_CODE;
+  process.env.EDUMASTER_DEPT_HEAD_CODE = "Hebron-Head-2026!x";
+  rateLimit.resetRateLimitsForTests();
   const revertCall = (cookie: string | null) => call(activateRoute.DELETE, "DELETE", "/api/auth/dept-head", { cookie });
   check("الزر يظهر لرئيس قسم حقيقي ببريد الجامعة فقط", (await me(listed.token)).canRevertDeptHead === true && (await me(outsider.token)).canRevertDeptHead === false && (await me(student.token)).canRevertDeptHead === false);
   check("بلا جلسة ⇒ 401", (await revertCall(null)).status === 401);
@@ -372,8 +423,8 @@ async function main(): Promise<void> {
   check("فقد صلاحية الرسائل السرية فوراً (403)", (await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: revertedCookie })).status === 403 && (await call(confItemRoute.PATCH, "PATCH", "/api/messages/confidential/cfm-aaaaaaaaaaaa", { cookie: revertedCookie, body: { action: "read" } })).status === 403);
   check("وما زال مدرساً عادياً يصل مسارات المدرس (الأسئلة)", (await call(activateRoute.DELETE, "DELETE", "/api/auth/dept-head", { cookie: revertedCookie })).status === 403 && (await me(revertedCookie as string)).role === "instructor");
   check("وعادت إمكانية الترقية بالكود (canActivateDeptHead)", (await me(revertedCookie as string)).canActivateDeptHead === true && (await me(revertedCookie as string)).canRevertDeptHead === false);
-  const reactivated = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: revertedCookie, body: { code: "1234" } });
-  check("الترقية مجدداً بالكود 1234 ممكنة بعد العودة ⇒ 200 dept_head", reactivated.status === 200 && reactivated.json.user?.role === "dept_head", reactivated.json);
+  const reactivated = await call(activateRoute.POST, "POST", "/api/auth/dept-head", { cookie: revertedCookie, body: { code: "Hebron-Head-2026!x" } });
+  check("الترقية مجدداً بالرمز ممكنة بعد العودة ⇒ 200 dept_head", reactivated.status === 200 && reactivated.json.user?.role === "dept_head", reactivated.json);
   const againCookie = cookieOf(reactivated);
   check("ويعود صندوق الرسائل السرية للعمل (200)", (await call(confRoute.GET, "GET", "/api/messages/confidential", { cookie: againCookie })).status === 200);
   const backAgain = await revertCall(againCookie);

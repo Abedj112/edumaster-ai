@@ -10,6 +10,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 
 import { BRIDGE_COURSES, bridgeCourse } from "@/data/classroomBridge";
 import { deriveSecret } from "@/lib/auth";
+import { scrubSecrets } from "@/lib/errorSafety";
 import { openSecret, sealSecret } from "@/lib/secretBox";
 import type {
   ClassroomLink,
@@ -176,7 +177,7 @@ async function postToken(form: Record<string, string>): Promise<TokenResponse> {
   });
   const body = (await response.json().catch(() => ({}))) as TokenResponse;
   if (!response.ok || !body.access_token) {
-    throw new ClassroomError(`رفض Google طلب الرمز: ${body.error_description ?? body.error ?? response.status}`, 502);
+    throw new ClassroomError(`رفض Google طلب الرمز: ${scrubSecrets(String(body.error_description ?? body.error ?? response.status)).slice(0, 160)}`, 502);
   }
   return body;
 }

@@ -14,7 +14,7 @@ import { parseBody } from "@/lib/validation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { requireAuth, requireRole } from "@/lib/auth";
-import { clientKey, errorMessage, fail, isRecord, json, readJsonBody } from "@/lib/http";
+import { clientKey, fail, isRecord, json, readJsonBody, serverError } from "@/lib/http";
 import { cleanCapacity, cleanCourseCode, cleanCourseName, cleanGroupName, createGroup, creatableCourses } from "@/lib/groups";
 import { buildGroupViews } from "@/lib/groupViews";
 import { errorResponse, guardedUpdate } from "@/lib/mutate";
@@ -48,7 +48,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     }
     return json({ ok: true, groups: buildGroupViews(db, db.sections.filter((section) => !section.deletedAt), false), creatableCourses: [] });
   } catch (error) {
-    return fail(500, "تعذّر تحميل المجموعات", errorMessage(error));
+    return serverError(500, "تعذّر تحميل المجموعات", error);
   }
 }
 

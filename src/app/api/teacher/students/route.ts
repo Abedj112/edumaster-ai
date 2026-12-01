@@ -10,7 +10,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { visibleSectionIds } from "@/lib/access";
 import { requireRole } from "@/lib/auth";
-import { errorMessage, fail, json } from "@/lib/http";
+import { fail, json, serverError } from "@/lib/http";
 import { buildProgressRows, buildSectionComparison } from "@/lib/progress";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +34,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       sections: buildSectionComparison(guard.db, scope),
     });
   } catch (error) {
-    return fail(500, "تعذّر تحميل تقدم الطلبة", errorMessage(error));
+    return serverError(500, "تعذّر تحميل تقدم الطلبة", error);
   }
 }

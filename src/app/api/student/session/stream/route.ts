@@ -16,14 +16,16 @@
 import { after, type NextRequest } from "next/server";
 
 import { resolveStudentTarget } from "@/lib/access";
-import { aiOverrideFromRequest, resolveAiConfig } from "@/lib/aiEngine";
+import { AiError, aiOverrideFromRequest, resolveAiConfig } from "@/lib/aiEngine";
 import { requireRole } from "@/lib/auth";
 import { getDatabase } from "@/lib/db/storage";
+import { logServerError, publicAiMessage } from "@/lib/errorSafety";
 import { clientKey, fail, isRecord, readJsonBody } from "@/lib/http";
 import { errorResponse } from "@/lib/mutate";
 import { prepareTurn } from "@/lib/nour";
 import { runNourTurn, type NourStreamEvent } from "@/lib/nourStream";
 import { checkRateLimit } from "@/lib/rateLimit";
+import { denyDuringLiveQuiz } from "@/lib/quizLock";
 import { studentSessionBody } from "@/lib/schemas";
 import { awaitSessionWrite } from "@/lib/sessionWrites";
 import { parseBody } from "@/lib/validation";
@@ -46,6 +48,8 @@ export async function POST(request: NextRequest): Promise<Response> {
 
   const guard = await requireRole(request, ["student"]);
   if (!guard.ok) return guard.response;
+  const quizLocked = denyDuringLiveQuiz(guard);
+  if (quizLocked) return quizLocked;
 
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
@@ -108,7 +112,8 @@ export async function POST(request: NextRequest): Promise<Response> {
           });
           persisted = result.persisted;
         } catch (error) {
-          emit({ type: "error", status: 500, message: (error instanceof Error ? error.message : "تعذّر إكمال الدور").slice(0, 240) });
+          logServerError("فشل دور نور المتدفق", error);
+          emit({ type: "error", status: 500, message: error instanceof AiError ? publicAiMessage(error) : "تعذّر إكمال الدور، حاول مجدداً" });
         } finally {
           close();
         }

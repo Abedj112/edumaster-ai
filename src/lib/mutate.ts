@@ -8,7 +8,7 @@ import type { NextResponse } from "next/server";
 
 import type { EduMasterDatabase } from "@/types/edumaster";
 import { buildQualityAssurance } from "@/lib/analytics";
-import { errorMessage, fail } from "@/lib/http";
+import { fail, serverError } from "@/lib/http";
 import { validateDatabase } from "@/lib/integrity";
 import { updateDatabase, type UpdateOptions } from "@/lib/db/storage";
 
@@ -44,5 +44,5 @@ export async function guardedUpdate<T>(
 
 export function errorResponse(error: unknown, fallback: string): NextResponse {
   if (error instanceof ApiError) return fail(error.status, error.message, error.details);
-  return fail(500, fallback, errorMessage(error));
+  return serverError(500, fallback, error);
 }

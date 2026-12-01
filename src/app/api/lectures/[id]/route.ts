@@ -17,7 +17,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { courseIdOfLecture, denyCourseRead, denyCourseWrite } from "@/lib/access";
 import { requireRole } from "@/lib/auth";
-import { errorMessage, fail, json } from "@/lib/http";
+import { fail, json, serverError } from "@/lib/http";
 import { deleteLectureCascade } from "@/lib/lectureDeletion";
 import { deleteLectureFile } from "@/lib/lectureFiles";
 import { errorResponse, guardedUpdate } from "@/lib/mutate";
@@ -81,7 +81,7 @@ export async function GET(
       concepts,
     });
   } catch (error) {
-    return fail(500, "تعذّر قراءة المحاضرة", errorMessage(error));
+    return serverError(500, "تعذّر قراءة المحاضرة", error);
   }
 }
 

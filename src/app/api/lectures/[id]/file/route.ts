@@ -11,6 +11,7 @@ import { parseIdParam } from "@/lib/validation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { requireRole } from "@/lib/auth";
+import { attachmentDisposition } from "@/lib/fileSafety";
 import { fail } from "@/lib/http";
 import { lectureRights } from "@/lib/lectureAccess";
 import { FILE_MIME, readLectureFile } from "@/lib/lectureFiles";
@@ -31,16 +32,19 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const bytes = lecture.hasOriginal ? await readLectureFile(lecture.id) : null;
   if (!bytes) return fail(404, "الملف الأصلي غير محفوظ لهذه المحاضرة");
 
-  const safeName = lecture.fileName.replace(/[^\p{L}\p{N}._ -]/gu, "_").slice(0, 120) || "lecture";
+  /* PDF فقط يُعرض داخل العارض (iframe من نفس الأصل)؛ باقي الصيغ (DOCX/PPTX/TXT/MD) تُنزَّل دائماً ولا تُفسَّر في المتصفح. */
+  const inline = lecture.format === "pdf";
   return new Response(new Uint8Array(bytes), {
     status: 200,
     headers: {
       "Content-Type": FILE_MIME[lecture.format],
       "Content-Length": String(bytes.length),
-      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+      "Content-Disposition": attachmentDisposition(lecture.fileName || "lecture", inline ? "inline" : "attachment"),
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+      "Cross-Origin-Resource-Policy": "same-origin",
       "X-Frame-Options": "SAMEORIGIN",
+      "Referrer-Policy": "no-referrer",
       "Cache-Control": "private, max-age=300",
     },
   });

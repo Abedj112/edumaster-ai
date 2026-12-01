@@ -67,7 +67,7 @@ export const SUBMISSION_EXTENSIONS = ["pdf", "docx", "pptx", "zip", "png", "jpg"
 export const REFERENCE_EXTENSIONS = [...SUBMISSION_EXTENSIONS, "doc", "ppt", "xls", "xlsx", "txt", "md"] as const;
 
 export function fileExtension(name: string): string {
-  const match = /\.([A-Za-z0-9]{1,8})$/.exec(name.trim());
+  const match = /\.([A-Za-z0-9]{1,8})$/.exec(name.trim().replace(/[. ]+$/, ""));
   return match ? match[1]!.toLowerCase() : "";
 }
 

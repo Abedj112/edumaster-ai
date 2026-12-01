@@ -9,7 +9,7 @@ import { qaExportQuery } from "@/lib/schemas";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { requireRole } from "@/lib/auth";
-import { errorMessage, fail } from "@/lib/http";
+import { fail, serverError } from "@/lib/http";
 import { buildQaCsv, buildQaDashboard, qaViewerOf } from "@/lib/qaReport";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +35,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       },
     });
   } catch (error) {
-    return fail(500, "تعذّر إنشاء ملف CSV", errorMessage(error));
+    return serverError(500, "تعذّر إنشاء ملف CSV", error);
   }
 }

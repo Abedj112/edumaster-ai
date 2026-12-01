@@ -12,6 +12,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 
 import { getDataDir, getPgStoreForFiles } from "@/lib/db/storage";
+import { contentMatchesExtension } from "@/lib/fileSafety";
 import { fileExtension } from "@/lib/uploadLimits";
 
 const SAFE_ID = /^af-[a-f0-9]{12}$/;
@@ -52,40 +53,7 @@ export function isInlineViewable(name: string): boolean {
   return INLINE_EXTENSIONS.has(fileExtension(name));
 }
 
-function startsWith(bytes: Uint8Array, signature: readonly number[], offset = 0): boolean {
-  return signature.every((value, index) => bytes[offset + index] === value);
-}
-
-/** يتحقق أن البايتات تطابق الامتداد المعلن (توقيعات الملفات المعروفة؛ النصوص بلا بايتات صفرية). */
-export function contentMatchesExtension(fileName: string, bytes: Uint8Array): boolean {
-  const ext = fileExtension(fileName);
-  if (bytes.length === 0) return false;
-  switch (ext) {
-    case "pdf":
-      return startsWith(bytes, [0x25, 0x50, 0x44, 0x46]);
-    case "docx":
-    case "pptx":
-    case "xlsx":
-    case "zip":
-      return startsWith(bytes, [0x50, 0x4b, 0x03, 0x04]) || startsWith(bytes, [0x50, 0x4b, 0x05, 0x06]);
-    case "doc":
-    case "ppt":
-    case "xls":
-      return startsWith(bytes, [0xd0, 0xcf, 0x11, 0xe0]);
-    case "png":
-      return startsWith(bytes, [0x89, 0x50, 0x4e, 0x47]);
-    case "jpg":
-    case "jpeg":
-      return startsWith(bytes, [0xff, 0xd8, 0xff]);
-    case "webp":
-      return startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, [0x57, 0x45, 0x42, 0x50], 8);
-    case "txt":
-    case "md":
-      return !bytes.subarray(0, Math.min(bytes.length, 4096)).includes(0);
-    default:
-      return false;
-  }
-}
+export { contentMatchesExtension };
 
 const memoryFiles = ((globalThis as { __edumasterAssignmentFiles?: Map<string, { mime: string; bytes: Buffer }> }).__edumasterAssignmentFiles ??= new Map());
 

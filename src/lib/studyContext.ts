@@ -12,6 +12,7 @@
  * أرقام الصفحات محلية للمحاضرة (تبدأ من 1) كما يعرضها العارض.
  */
 
+import { neutralizePromptText } from "@/lib/promptSafety";
 import { createHash } from "node:crypto";
 
 import { TfIdfModel, contentStems, cosine } from "@/lib/text";
@@ -77,7 +78,7 @@ export interface StudyContext {
 
 /** يمنع المحتوى من إغلاق وسم <data> أو فتح وسم جديد داخل النص (حقن تعليمات). */
 export function neutralizeTags(text: string): string {
-  return text.replace(/<\/?\s*(data|question|history)\s*>/gi, " ");
+  return neutralizePromptText(text);
 }
 
 /** قصّ عند حدّ فقرة/جملة/كلمة بدل منتصف الكلمة، مع الحفاظ على فواصل الأسطر. */

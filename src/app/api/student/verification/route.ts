@@ -22,6 +22,7 @@ import { clientKey, fail, isRecord, json, readJsonBody } from "@/lib/http";
 import { ApiError, errorResponse, guardedUpdate } from "@/lib/mutate";
 import { MAX_STUDENT_CHARS, findConcept } from "@/lib/nour";
 import { checkRateLimit } from "@/lib/rateLimit";
+import { denyDuringLiveQuiz } from "@/lib/quizLock";
 import { evaluateWithRag } from "@/lib/ragEvaluate";
 import { getDatabase } from "@/lib/db/storage";
 import {
@@ -47,6 +48,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const guard = await requireRole(request, ["student"]);
   if (!guard.ok) return guard.response;
+  const quizLocked = denyDuringLiveQuiz(guard);
+  if (quizLocked) return quizLocked;
 
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;

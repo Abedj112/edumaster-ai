@@ -6,6 +6,7 @@
  * لا يلمس قاعدة البيانات ولا يعرف شيئاً عن المستخدم: يعمل على سياق جاهز مأخوذ من النطاق المعتمد فقط.
  */
 
+import { logServerError, publicAiMessage } from "@/lib/errorSafety";
 import { surfaceKeywords } from "@/lib/contentAnalysis";
 import { streamFastChat, type AiConfig } from "@/lib/aiEngine";
 import { effectiveChatModel } from "@/lib/aiModels";
@@ -224,8 +225,8 @@ export async function* runStudy(input: RunStudyInput): AsyncGenerator<StudyStrea
   } catch (error) {
     if (input.signal?.aborted) return;
     if (!announced && full === "") {
-      const message = error instanceof Error ? error.message : "تعذّر الاتصال بالنموذج";
-      yield* local(`تعذّر استدعاء النموذج (${truncate(message, 140)}) فعُرضت إجابة المحرك المحلي.`);
+      logServerError("فشل استدعاء نموذج المساعد الدراسي", error);
+      yield* local(`تعذّر استدعاء النموذج (${publicAiMessage(error)}) فعُرضت إجابة المحرك المحلي.`);
       return;
     }
     throw error;

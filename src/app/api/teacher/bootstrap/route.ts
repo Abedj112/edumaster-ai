@@ -11,7 +11,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { visibleCourseIds, visibleSectionIds } from "@/lib/access";
 import { requireRole } from "@/lib/auth";
-import { errorMessage, fail, json } from "@/lib/http";
+import { fail, json, serverError } from "@/lib/http";
 import { isConceptInApprovedScope } from "@/lib/scope";
 
 export const dynamic = "force-dynamic";
@@ -82,6 +82,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       lectures,
     });
   } catch (error) {
-    return fail(500, "تعذّر تحميل بيانات المدرس", errorMessage(error));
+    return serverError(500, "تعذّر تحميل بيانات المدرس", error);
   }
 }

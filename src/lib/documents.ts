@@ -11,6 +11,7 @@
  * - الترقيم هنا محلي (يبدأ من 1)؛ الترقيم التراكمي على مستوى المساق يطبّقه ingest.ts.
  */
 
+import { dangerousLeadingContent, isBlockedFileName, lastExtension } from "@/lib/fileSafety";
 import JSZip from "jszip";
 
 import { sanitizePostgresText } from "@/lib/postgresText";
@@ -66,24 +67,30 @@ export class DocumentError extends Error {
 /* ════════════════════ اكتشاف الصيغة ════════════════════ */
 
 export function detectFormat(fileName: string, mime: string | undefined, bytes: Uint8Array): DocumentFormat {
-  const lower = fileName.toLowerCase();
+  /* القرار للامتداد الفعلي والبايتات؛ نوع MIME الذي يعلنه العميل لا يُعتمد أبداً لقبول صيغة (يمنع html/svg بغطاء text/plain). */
+  if (isBlockedFileName(fileName)) {
+    throw new DocumentError("نوع الملف محظور لأسباب أمنية (ملفات HTML/SVG/السكربت/التنفيذية لا تُقبل).", 415, "format");
+  }
+  const ext = lastExtension(fileName);
   const isPdfMagic =
     bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
-  if (isPdfMagic || lower.endsWith(".pdf") || mime === "application/pdf") {
+  const isZipMagic = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+  if (ext === "pdf" || (ext === "" && (isPdfMagic || mime === "application/pdf"))) {
     if (!isPdfMagic) throw new DocumentError("الملف يدّعي أنه PDF لكن محتواه ليس PDF صالحاً (قد يكون تالفاً أو بامتداد خاطئ).", 415, "format");
     return "pdf";
   }
-  const isZipMagic = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
-  if (lower.endsWith(".pptx") || mime === "application/vnd.openxmlformats-officedocument.presentationml.presentation") {
+  if (ext === "pptx") {
     if (!isZipMagic) throw new DocumentError("الملف يدّعي أنه PPTX لكن محتواه ليس عرضاً صالحاً", 415);
     return "pptx";
   }
-  if (lower.endsWith(".docx") || mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+  if (ext === "docx") {
     if (!isZipMagic) throw new DocumentError("الملف يدّعي أنه DOCX لكن محتواه ليس مستنداً صالحاً", 415);
     return "docx";
   }
-  if (lower.endsWith(".md") || lower.endsWith(".markdown") || mime === "text/markdown") return "md";
-  if (lower.endsWith(".txt") || mime === "text/plain") return "txt";
+  if (ext === "md" || ext === "markdown" || ext === "txt") {
+    if (dangerousLeadingContent(bytes)) throw new DocumentError("الملف النصي يبدأ بوسوم نشطة (HTML/SVG/XML) أو محتوى تنفيذي ولا يُقبل.", 415, "format");
+    return ext === "txt" ? "txt" : "md";
+  }
   throw new DocumentError("الصيغة غير مدعومة؛ المسموح: PDF أو PPTX أو DOCX أو TXT أو Markdown (.md)", 415);
 }
 

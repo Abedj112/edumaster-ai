@@ -10,16 +10,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { assignmentAccess, submissionAccess } from "@/lib/assignmentAccess";
 import { isAssignmentFileId, isInlineViewable, mimeForFileName, readAssignmentFile } from "@/lib/assignmentFiles";
 import { requireRole } from "@/lib/auth";
+import { DOWNLOAD_SECURITY_HEADERS, attachmentDisposition } from "@/lib/fileSafety";
 import { fail } from "@/lib/http";
 import type { AssignmentFileRef } from "@/types/edumaster";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-
-function contentDisposition(kind: "inline" | "attachment", name: string): string {
-  const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
-}
 
 export async function GET(request: NextRequest, context: { params: Promise<{ fileId: string }> }): Promise<NextResponse> {
   const guard = await requireRole(request, ["student", "instructor"]);
@@ -46,11 +42,11 @@ export async function GET(request: NextRequest, context: { params: Promise<{ fil
   const wantsInline = request.nextUrl.searchParams.get("inline") === "1" && isInlineViewable(ref.name);
   const headers: Record<string, string> = {
     "Content-Type": mimeForFileName(ref.name),
-    "Content-Disposition": contentDisposition(wantsInline ? "inline" : "attachment", ref.name),
+    "Content-Disposition": attachmentDisposition(ref.name, wantsInline ? "inline" : "attachment"),
     "Content-Length": String(stored.bytes.length),
-    "Cache-Control": "private, no-store",
-    "X-Content-Type-Options": "nosniff",
+    ...DOWNLOAD_SECURITY_HEADERS,
+    /* المعاينة المضمَّنة (PDF/صور فقط) تحتاج السماح بالصور من النفس؛ كل ما عداها default-src 'none' + sandbox. */
+    ...(wantsInline ? { "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" } : {}),
   };
-  if (wantsInline) headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox";
   return new NextResponse(new Uint8Array(stored.bytes), { status: 200, headers });
 }

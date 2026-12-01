@@ -20,7 +20,7 @@ import { requireRole } from "@/lib/auth";
 import { DocumentError, MAX_UPLOAD_BYTES, extractDocument } from "@/lib/documents";
 import { LECTURE_UPLOAD_MAX_MB, oversizeMessage, uploadLimitBytes } from "@/lib/uploadLimits";
 import { UploadError, assembleUpload, discardUpload, parseUploadId } from "@/lib/uploads";
-import { errorMessage, fail, json, clientKey } from "@/lib/http";
+import { clientKey, errorMessage, fail, json, serverError } from "@/lib/http";
 import { notifyCourseStudents } from "@/lib/messages";
 import { IngestError, commitIngest, cumulativePages, planIngest, type IngestFileInfo, type IngestSummary } from "@/lib/ingest";
 import { validateDatabase } from "@/lib/integrity";
@@ -192,8 +192,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (error instanceof IngestError) return fail(error.status, error.message);
     if (error instanceof RejectedUpload) return fail(422, error.message, error.details);
     console.error(`[EduMaster] فشل رفع المحاضرة (مرحلة: ${stage}):`, errorMessage(error));
-    if (stage === "save") return fail(503, "تعذّر حفظ المحاضرة في قاعدة البيانات (تحقق من اتصال DATABASE_URL ثم أعد المحاولة).", errorMessage(error));
-    if (stage === "extract") return fail(500, "تعذّرت قراءة الملف على الخادم. أعد المحاولة، أو ارفعه بصيغة أخرى (TXT/Markdown).", errorMessage(error));
-    return fail(500, "فشل تحليل المحاضرة بعد قراءتها. أعد المحاولة بعد قليل.", errorMessage(error));
+    if (stage === "save") return serverError(503, "تعذّر حفظ المحاضرة في قاعدة البيانات (تحقق من اتصال DATABASE_URL ثم أعد المحاولة).", error);
+    if (stage === "extract") return serverError(500, "تعذّرت قراءة الملف على الخادم. أعد المحاولة، أو ارفعه بصيغة أخرى (TXT/Markdown).", error);
+    return serverError(500, "فشل تحليل المحاضرة بعد قراءتها. أعد المحاولة بعد قليل.", error);
   }
 }

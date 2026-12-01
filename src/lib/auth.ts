@@ -253,14 +253,32 @@ function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
+function isLoopbackHost(host: string): boolean {
+  const name = host.replace(/:\d+$/, "").replace(/^\[|\]$/g, "").toLowerCase();
+  return name === "localhost" || name === "::1" || /^127\.\d+\.\d+\.\d+$/.test(name);
+}
+
+/**
+ * ملف الارتباط Secure: دائماً خلف HTTPS، وفي الإنتاج يُفرض Secure لكل مضيف غير محلي (حتى لو أخفق الوكيل في تمرير x-forwarded-proto).
+ * الاستثناء الوحيد: مضيف loopback للتجربة المحلية، أو ضبط EDUMASTER_INSECURE_COOKIES=1 صراحةً لنشر داخلي على HTTP.
+ */
 function isSecureRequest(request: Request): boolean {
   const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
-  if (forwarded) return forwarded === "https";
+  if (forwarded === "https") return true;
+  let protocol = "";
+  let host = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || request.headers.get("host") || "";
   try {
-    return new URL(request.url).protocol === "https:";
+    const url = new URL(request.url);
+    protocol = url.protocol;
+    if (!host) host = url.host;
   } catch {
-    return false;
+    /* عنوان غير صالح: نكتفي بالترويسات */
   }
+  if (protocol === "https:" && !forwarded) return true;
+  if (process.env.NODE_ENV === "production" && process.env.EDUMASTER_INSECURE_COOKIES !== "1") {
+    return !isLoopbackHost(host);
+  }
+  return false;
 }
 
 export function setSessionCookie(response: NextResponse, request: Request, user: UserAccount): NextResponse {
@@ -331,18 +349,38 @@ export type Guard = { ok: true; principal: Principal; db: EduMasterDatabase } | 
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** حماية CSRF للطلبات المعدِّلة المعتمدة على ملف الارتباط: الأصل يجب أن يطابق المضيف. */
-export function isSameOrigin(request: Request): boolean {
-  /* المتصفحات الحديثة تُعلن Sec-Fetch-Site؛ cross-site تُرفض حتى لو غاب Origin. */
-  if (request.headers.get("sec-fetch-site")?.toLowerCase() === "cross-site") return false;
-  const origin = request.headers.get("origin");
-  if (!origin) return true;
-  const host = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || request.headers.get("host");
+/** الوضع الصارم لـ CSRF: يُفرض في الإنتاج دائماً، ويمكن تفعيله في أي بيئة بـ EDUMASTER_STRICT_CSRF=1 (يستعمله verify:security). */
+function strictCsrf(): boolean {
+  return process.env.NODE_ENV === "production" || process.env.EDUMASTER_STRICT_CSRF === "1";
+}
+
+function hostOf(value: string): string | null {
   try {
-    return new URL(origin).host === host;
+    return new URL(value).host;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * حماية CSRF للطلبات المعدِّلة المعتمدة على ملف الارتباط. ترتيب الفحص:
+ *  1) Sec-Fetch-Site: cross-site مرفوض دائماً.
+ *  2) Origin إن وُجد: يجب أن يطابق المضيف تماماً («null» ونطاقات أخرى ⇒ رفض).
+ *  3) Referer إن غاب Origin: يجب أن يطابق المضيف.
+ *  4) غياب Origin وReferer: يُقبل same-origin/none فقط؛ same-site (نطاق شقيق) مرفوض؛
+ *     وبلا أي ترويسة (عميل غير متصفح) يُرفض في الوضع الصارم (الإنتاج) ويُقبل في التطوير والاختبارات.
+ */
+export function isSameOrigin(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site")?.toLowerCase() ?? "";
+  if (site === "cross-site") return false;
+  const host = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || request.headers.get("host");
+  const origin = request.headers.get("origin");
+  if (origin) return hostOf(origin) === host;
+  const referer = request.headers.get("referer");
+  if (referer) return hostOf(referer) === host;
+  if (site === "same-origin" || site === "none") return true;
+  if (site === "same-site") return false;
+  return !strictCsrf();
 }
 
 /**

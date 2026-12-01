@@ -14,14 +14,14 @@
  *  - PATCH: مدرس ضمن مساقاته فقط (أو الرمز).
  */
 
-import { stateResetBody } from "@/lib/schemas";
+import { stateResetBody, statePatchBody } from "@/lib/schemas";
 import { parseBody } from "@/lib/validation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { buildQualityAssurance } from "@/lib/analytics";
 import { requireRole } from "@/lib/auth";
 import { canManageCourse, type Access } from "@/lib/access";
-import { errorMessage, fail, isRecord, json, readJsonBody } from "@/lib/http";
+import { errorMessage, fail, isRecord, json, readJsonBody, serverError } from "@/lib/http";
 import { validateDatabase } from "@/lib/integrity";
 import {
   buildSystemStatus,
@@ -34,12 +34,14 @@ import { COLLECTION_NAMES, type CollectionName, type EduMasterDatabase } from "@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+/** مجموعات لا تظهر في أي عرض (حسابات وتوكنات وسرّيات): الرسائل السرية والخاصة، الإشعارات، الأسئلة المجهولة، تسليمات الطلبة، وملاحظات خطط المدرس. */
+const PRIVATE_COLLECTIONS = ["users", "classroomLinks", "confidentialMessages", "messages", "notifications", "anonQuestions", "assignmentSubmissions", "teacherPlans"] as const;
+
+/** المجموعات التي يحقّ للمدرس (ضمن مساقاته) تعديلها خاماً؛ الرمز البرمجي وحده يعدّل الباقي. */
+const USER_PATCHABLE_COLLECTIONS: ReadonlySet<CollectionName> = new Set<CollectionName>(["lectures", "chunks", "concepts", "questions"]);
+
 function isCollectionName(value: unknown): value is CollectionName {
   return typeof value === "string" && (COLLECTION_NAMES as readonly string[]).includes(value);
-}
-
-function hasStringId(value: unknown): value is { id: string } & Record<string, unknown> {
-  return isRecord(value) && typeof value.id === "string" && value.id.length > 0;
 }
 
 /* ════════════════════ GET ════════════════════ */
@@ -57,7 +59,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     }
 
     if (view === "full") {
-      const { users: _users, classroomLinks: _links, ...publicView } = database;
+      const publicView: Record<string, unknown> = { ...database };
+      for (const name of PRIVATE_COLLECTIONS) delete publicView[name];
       return json(publicView);
     }
 
@@ -78,7 +81,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     return fail(400, "قيمة view غير معروفة", { allowed: ["summary", "full", "collection", "qa"] });
   } catch (error) {
-    return fail(500, "تعذّرت قراءة الحالة", errorMessage(error));
+    return serverError(500, "تعذّرت قراءة الحالة", error);
   }
 }
 
@@ -98,7 +101,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const database = await resetDatabase();
     return json({ ok: true, action: "reset", status: await buildSystemStatus(database) });
   } catch (error) {
-    return fail(500, "فشلت إعادة التهيئة", errorMessage(error));
+    return serverError(500, "فشلت إعادة التهيئة", error);
   }
 }
 
@@ -156,23 +159,17 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
 
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
-  const payload = body.value;
-
-  if (!isRecord(payload) || !isCollectionName(payload.collection)) {
-    return fail(400, "collection مفقود أو غير صالح", { allowed: COLLECTION_NAMES });
-  }
-  const collection = payload.collection;
-
-  const upsert = payload.upsert ?? [];
-  const remove = payload.remove ?? [];
-  if (!Array.isArray(upsert) || !upsert.every(hasStringId)) {
-    return fail(400, "upsert يجب أن تكون مصفوفة عناصر لكل منها id نصي");
-  }
-  if (!Array.isArray(remove) || !remove.every((id) => typeof id === "string")) {
-    return fail(400, "remove يجب أن تكون مصفوفة معرّفات نصية");
-  }
+  const gate = parseBody(body.value, statePatchBody);
+  if (!gate.ok) return gate.response;
+  const collection = gate.data.collection;
+  const upsert = (gate.data.upsert ?? []) as Array<{ id: string } & Record<string, unknown>>;
+  const remove = gate.data.remove ?? [];
   if (upsert.length === 0 && remove.length === 0) {
     return fail(400, "لا توجد عمليات: أرسل upsert أو remove");
+  }
+  /* منع الترقية الأفقية: المدرس لا يكتب خاماً في الشعب (قوائم الطلبة/المدرس) ولا المساقات؛ هذه تُدار عبر مساراتها المخصّصة. */
+  if (guard.principal.kind === "user" && !USER_PATCHABLE_COLLECTIONS.has(collection)) {
+    return fail(403, "هذه المجموعة لا تُعدَّل عبر هذا المسار", { code: "collection_forbidden" });
   }
 
   const stats = { inserted: 0, updated: 0, removed: 0 };
@@ -230,6 +227,6 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   } catch (error) {
     if (error instanceof RejectedPatch) return fail(422, error.message, error.details);
     if (error instanceof ForbiddenPatch) return fail(403, error.message, { code: "not_your_course" });
-    return fail(500, "فشل التعديل", errorMessage(error));
+    return serverError(500, "فشل التعديل", error);
   }
 }

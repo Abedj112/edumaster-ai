@@ -17,6 +17,7 @@ import {
   resolveAiConfig,
 } from "@/lib/aiEngine";
 import { requireAuth, requireRole } from "@/lib/auth";
+import { publicAiMessage } from "@/lib/errorSafety";
 import { clientKey, fail, json } from "@/lib/http";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { pingEmbeddings } from "@/lib/ragEngine";
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       status: "Offline Smart Engine",
       provider: config.provider,
       model: config.model,
-      message: error instanceof AiError ? error.message : "فشل اختبار الاتصال",
+      message: error instanceof AiError ? publicAiMessage(error) : "فشل اختبار الاتصال",
     });
   }
 }

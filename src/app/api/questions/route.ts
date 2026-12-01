@@ -12,7 +12,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { BLOOM_LEVELS, REVIEW_STATUSES } from "@/types/edumaster";
 import { canManageCourse, visibleCourseIds } from "@/lib/access";
 import { requireRole } from "@/lib/auth";
-import { errorMessage, fail, isRecord, json, readJsonBody } from "@/lib/http";
+import { fail, isRecord, json, readJsonBody, serverError } from "@/lib/http";
 import { ApiError, errorResponse, guardedUpdate } from "@/lib/mutate";
 import { isConceptInApprovedScope } from "@/lib/scope";
 import { getDatabase } from "@/lib/db/storage";
@@ -69,7 +69,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     return json({ total: items.length, items });
   } catch (error) {
-    return fail(500, "تعذّر قراءة بنك الأسئلة", errorMessage(error));
+    return serverError(500, "تعذّر قراءة بنك الأسئلة", error);
   }
 }
 

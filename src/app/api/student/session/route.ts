@@ -39,6 +39,7 @@ import {
 } from "@/lib/nour";
 import { MASTERY_THRESHOLD } from "@/lib/diagnosis";
 import { checkRateLimit } from "@/lib/rateLimit";
+import { denyDuringLiveQuiz } from "@/lib/quizLock";
 import { prepareTurnExtras } from "@/lib/nourAi";
 import { evaluateWithRag } from "@/lib/ragEvaluate";
 import { getDatabase } from "@/lib/db/storage";
@@ -92,6 +93,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const guard = await requireRole(request, ["student"]);
   if (!guard.ok) return guard.response;
+  const quizLocked = denyDuringLiveQuiz(guard);
+  if (quizLocked) return quizLocked;
 
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;

@@ -25,6 +25,7 @@ import { findStudent, latestAttempt } from "@/lib/nour";
 import { personalizePlanWithAi } from "@/lib/remedial";
 import { applyStep, fillPlanContent, previewStep, requireOwnedPlan, retryPlan } from "@/lib/remedialFlow";
 import { checkRateLimit } from "@/lib/rateLimit";
+import { denyDuringLiveQuiz } from "@/lib/quizLock";
 import { GAP_TYPE_INFO } from "@/lib/labels";
 import { getDatabase } from "@/lib/db/storage";
 import { buildPlanView } from "@/lib/studentView";
@@ -61,6 +62,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const guard = await requireRole(request, ["student"]);
   if (!guard.ok) return guard.response;
+  const quizLocked = denyDuringLiveQuiz(guard);
+  if (quizLocked) return quizLocked;
 
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
